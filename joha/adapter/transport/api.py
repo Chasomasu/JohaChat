@@ -1,34 +1,29 @@
 """
-协议层 API 接口
-BotAPI: 对 NapCatClient.call_api() 做 OneBot 协议层的高层封装
+API 接口层
+提供发送消息、获取记录等操作的强类型接口封装
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, TypeAlias
+from typing import Any, TypeAlias
 
-from joha.adapter.transport.client import NapCatClient
-from joha.adapter.transport.interfaces import MessageSegmentType
-from joha.adapter.protocol.message_segment import MessageSegment
+from ..protocol.interfaces import MessageSegmentType
+from .client import OneBotClient
 
 logger = logging.getLogger(__name__)
 
 # ---- 类型别名 ----
-APIResponse: TypeAlias = Dict[str, Any]
+APIResponse: TypeAlias = dict[str, Any]
 
 
 class BotAPI:
-    """机器人 API 封装类 —— OneBot 协议层的高层封装
+    """机器人 API 封装类 —— 对 OneBotClient 的方法调用做上层转发"""
 
-    对 NapCatClient.call_api() 做语义化封装，
-    调用方无需了解底层传输细节。
-    """
+    def __init__(self, client: OneBotClient) -> None:
+        self.client: OneBotClient = client
 
-    def __init__(self, client: NapCatClient) -> None:
-        self.client: NapCatClient = client
-
-    async def call(self, action: str, params: Optional[Dict[str, Any]] = None) -> APIResponse:
+    async def call(self, action: str, params: dict[str, Any] | None = None) -> APIResponse:
         """调用任意 OneBot API"""
         return await self.client.call_api(action, params)
 
@@ -38,9 +33,9 @@ class BotAPI:
         self,
         group_id: int,
         message: str = "",
-        image_path: Optional[str] = None,
-        at_user_id: Optional[int] = None,
-        reply_message_id: Optional[int] = None,
+        image_path: str | None = None,
+        at_user_id: int | None = None,
+        reply_message_id: int | None = None,
     ) -> APIResponse:
         """发送群聊消息
 
@@ -54,28 +49,16 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        segments: List[MessageSegmentType] = []
-
-        if reply_message_id is not None:
-            segments.append(MessageSegment.reply(reply_message_id))
-        if at_user_id is not None:
-            segments.append(MessageSegment.at(at_user_id))
-        if message:
-            segments.append(MessageSegment.text(message))
-        if image_path:
-            segments.append(MessageSegment.image(image_path))
-
-        return await self.client.call_api("send_group_msg", {
-            "group_id": group_id,
-            "message": segments,
-        })
+        return await self.client.send_group_message(
+            group_id, message, image_path, at_user_id, reply_message_id
+        )
 
     async def send_private_message(
         self,
         user_id: int,
         message: str = "",
-        image_path: Optional[str] = None,
-        reply_message_id: Optional[int] = None,
+        image_path: str | None = None,
+        reply_message_id: int | None = None,
     ) -> APIResponse:
         """发送私聊消息
 
@@ -88,25 +71,15 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        segments: List[MessageSegmentType] = []
-
-        if reply_message_id is not None:
-            segments.append(MessageSegment.reply(reply_message_id))
-        if message:
-            segments.append(MessageSegment.text(message))
-        if image_path:
-            segments.append(MessageSegment.image(image_path))
-
-        return await self.client.call_api("send_private_msg", {
-            "user_id": user_id,
-            "message": segments,
-        })
+        return await self.client.send_private_message(
+            user_id, message, image_path, reply_message_id
+        )
 
     async def send_group_message_segments(
         self,
         group_id: int,
-        segments: List[MessageSegmentType],
-        reply_message_id: Optional[int] = None,
+        segments: list[MessageSegmentType],
+        reply_message_id: int | None = None,
     ) -> APIResponse:
         """发送图文混排群消息（数组格式）
 
@@ -129,20 +102,15 @@ class BotAPI:
             )
             ```
         """
-        msg_segments = list(segments)
-        if reply_message_id is not None:
-            msg_segments.insert(0, MessageSegment.reply(reply_message_id))
-
-        return await self.client.call_api("send_group_msg", {
-            "group_id": group_id,
-            "message": msg_segments,
-        })
+        return await self.client.send_group_message_segments(
+            group_id, segments, reply_message_id
+        )
 
     async def send_private_message_segments(
         self,
         user_id: int,
-        segments: List[MessageSegmentType],
-        reply_message_id: Optional[int] = None,
+        segments: list[MessageSegmentType],
+        reply_message_id: int | None = None,
     ) -> APIResponse:
         """发送图文混排私聊消息（数组格式）
 
@@ -154,14 +122,9 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        msg_segments = list(segments)
-        if reply_message_id is not None:
-            msg_segments.insert(0, MessageSegment.reply(reply_message_id))
-
-        return await self.client.call_api("send_private_msg", {
-            "user_id": user_id,
-            "message": msg_segments,
-        })
+        return await self.client.send_private_message_segments(
+            user_id, segments, reply_message_id
+        )
 
     # ======================== 消息管理 ========================
 
@@ -174,7 +137,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("delete_msg", {"message_id": message_id})
+        return await self.client.delete_message(message_id)
 
     async def get_message(self, message_id: int) -> APIResponse:
         """获取指定消息
@@ -185,7 +148,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_msg", {"message_id": message_id})
+        return await self.client.get_message(message_id)
 
     # ======================== 互动操作 ========================
 
@@ -199,10 +162,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("group_poke", {
-            "group_id": group_id,
-            "user_id": user_id,
-        })
+        return await self.client.group_poke(group_id, user_id)
 
     async def friend_poke(self, user_id: int) -> APIResponse:
         """好友戳一戳
@@ -213,7 +173,29 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("friend_poke", {"user_id": user_id})
+        return await self.client.friend_poke(user_id)
+
+    async def set_group_sign(self, group_id: int) -> APIResponse:
+        """群打卡（QQ 原生群签到）
+
+        Args:
+            group_id: 群号
+
+        Returns:
+            APIResponse
+        """
+        return await self.client.set_group_sign(group_id)
+
+    async def send_group_sign(self, group_id: int) -> APIResponse:
+        """发送群打卡卡片
+
+        Args:
+            group_id: 群号
+
+        Returns:
+            APIResponse
+        """
+        return await self.client.send_group_sign(group_id)
 
     # ======================== 娱乐消息 ========================
 
@@ -226,10 +208,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("send_group_msg", {
-            "group_id": group_id,
-            "message": "[CQ:dice]",
-        })
+        return await self.client.send_group_dice(group_id)
 
     async def send_group_rps(self, group_id: int) -> APIResponse:
         """发送群猜拳消息
@@ -240,10 +219,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("send_group_msg", {
-            "group_id": group_id,
-            "message": "[CQ:rps]",
-        })
+        return await self.client.send_group_rps(group_id)
 
     async def send_private_dice(self, user_id: int) -> APIResponse:
         """发送私聊骰子消息
@@ -254,10 +230,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("send_private_msg", {
-            "user_id": user_id,
-            "message": "[CQ:dice]",
-        })
+        return await self.client.send_private_dice(user_id)
 
     async def send_private_rps(self, user_id: int) -> APIResponse:
         """发送私聊猜拳消息
@@ -268,17 +241,14 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("send_private_msg", {
-            "user_id": user_id,
-            "message": "[CQ:rps]",
-        })
+        return await self.client.send_private_rps(user_id)
 
     # ======================== 历史记录 ========================
 
     async def get_group_message_history(
         self,
         group_id: int,
-        message_seq: Optional[int] = None,
+        message_seq: int | None = None,
         count: int = 20,
         reverse_order: bool = False,
     ) -> APIResponse:
@@ -293,15 +263,9 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        params: Dict[str, Any] = {
-            "group_id": group_id,
-            "count": count,
-            "reverseOrder": reverse_order,
-        }
-        if message_seq is not None:
-            params["message_seq"] = message_seq
-
-        return await self.client.call_api("get_group_msg_history", params)
+        return await self.client.get_group_message_history(
+            group_id, message_seq, count, reverse_order
+        )
 
     async def get_private_message_history(
         self,
@@ -321,12 +285,9 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_friend_msg_history", {
-            "user_id": user_id,
-            "message_seq": message_seq,
-            "count": count,
-            "reverseOrder": reverse_order,
-        })
+        return await self.client.get_private_message_history(
+            user_id, message_seq, count, reverse_order
+        )
 
     # ======================== 群组管理 ========================
 
@@ -336,7 +297,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_group_list")
+        return await self.client.get_group_list()
 
     async def get_group_member_list(self, group_id: int) -> APIResponse:
         """获取群成员列表
@@ -347,7 +308,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_group_member_list", {"group_id": group_id})
+        return await self.client.get_group_member_list(group_id)
 
     async def get_group_member_info(self, group_id: int, user_id: int) -> APIResponse:
         """获取群成员信息
@@ -359,10 +320,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_group_member_info", {
-            "group_id": group_id,
-            "user_id": user_id,
-        })
+        return await self.client.get_group_member_info(group_id, user_id)
 
     async def set_group_ban(self, group_id: int, user_id: int, duration: int = 1800) -> APIResponse:
         """设置群禁言
@@ -375,11 +333,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("set_group_ban", {
-            "group_id": group_id,
-            "user_id": user_id,
-            "duration": duration,
-        })
+        return await self.client.set_group_ban(group_id, user_id, duration)
 
     async def set_group_kick(self, group_id: int, user_id: int, reject_add_request: bool = False) -> APIResponse:
         """踢出群成员
@@ -392,11 +346,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("set_group_kick", {
-            "group_id": group_id,
-            "user_id": user_id,
-            "reject_add_request": reject_add_request,
-        })
+        return await self.client.set_group_kick(group_id, user_id, reject_add_request)
 
     async def set_group_card(self, group_id: int, user_id: int, card: str = "") -> APIResponse:
         """设置群成员名片
@@ -409,11 +359,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("set_group_card", {
-            "group_id": group_id,
-            "user_id": user_id,
-            "card": card,
-        })
+        return await self.client.set_group_card(group_id, user_id, card)
 
     # ======================== 好友管理 ========================
 
@@ -423,7 +369,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_friend_list")
+        return await self.client.get_friend_list()
 
     async def get_login_info(self) -> APIResponse:
         """获取登录信息
@@ -431,7 +377,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_login_info")
+        return await self.client.get_login_info()
 
     async def get_stranger_info(self, user_id: int) -> APIResponse:
         """获取陌生人信息
@@ -442,7 +388,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_stranger_info", {"user_id": user_id})
+        return await self.client.get_stranger_info(user_id)
 
     # ======================== 请求处理 ========================
 
@@ -457,11 +403,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("set_friend_add_request", {
-            "flag": flag,
-            "approve": approve,
-            "remark": remark,
-        })
+        return await self.client.set_friend_add_request(flag, approve, remark)
 
     async def set_group_add_request(self, flag: str, sub_type: str, approve: bool = True, reason: str = "") -> APIResponse:
         """处理群请求
@@ -475,12 +417,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("set_group_add_request", {
-            "flag": flag,
-            "sub_type": sub_type,
-            "approve": approve,
-            "reason": reason,
-        })
+        return await self.client.set_group_add_request(flag, sub_type, approve, reason)
 
     async def send_like(self, user_id: int, times: int = 1) -> APIResponse:
         """发送赞
@@ -492,10 +429,7 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("send_like", {
-            "user_id": user_id,
-            "times": times,
-        })
+        return await self.client.send_like(user_id, times)
 
     async def get_version_info(self) -> APIResponse:
         """获取版本信息
@@ -503,4 +437,4 @@ class BotAPI:
         Returns:
             APIResponse
         """
-        return await self.client.call_api("get_version_info")
+        return await self.client.get_version_info()

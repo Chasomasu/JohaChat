@@ -8,10 +8,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Dict, List, Optional, TypedDict, Union
+from typing import Any, TypedDict
 
-from joha.adapter.protocol.interfaces import IEventDispatcher
+from .interfaces import IEventDispatcher
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +42,11 @@ class StatsSnapshot(TypedDict, total=False):
     total_processing_time: float
     avg_latency: float
     errors: int
-    handlers: Dict[str, int]
+    handlers: dict[str, int]
 
 
 # ---- 类型别名 ----
-FilterFunc = Callable[[Dict[str, Any]], bool]
+FilterFunc = Callable[[dict[str, Any]], bool]
 
 
 class EventDispatcher(IEventDispatcher):
@@ -60,7 +61,7 @@ class EventDispatcher(IEventDispatcher):
 
     def __init__(self, max_workers: int = 4) -> None:
         super().__init__()
-        self._handlers: Dict[str, List[HandlerInfo]] = {
+        self._handlers: dict[str, list[HandlerInfo]] = {
             "group": [],
             "private": [],
             "notice": [],
@@ -73,7 +74,7 @@ class EventDispatcher(IEventDispatcher):
             "avg_latency": 0.0,
             "errors": 0,
         }
-        self._filters: Dict[str, List[FilterFunc]] = {}
+        self._filters: dict[str, list[FilterFunc]] = {}
 
     # ==================== 注册 / 注销 ====================
 
@@ -82,8 +83,16 @@ class EventDispatcher(IEventDispatcher):
         event_type: str,
         handler: Callable[..., Any],
         priority: int = 0,
-        name: Optional[str] = None,
+        name: str | None = None,
     ) -> None:
+        """注册事件处理器
+
+        Args:
+            event_type: 事件类型（'group' / 'private' / 'notice' / 'request'）
+            handler: 处理器函数（同步 / 异步均可）
+            priority: 优先级，数值越大越高
+            name: 处理器名称（调试用）
+        """
         if event_type not in self._handlers:
             logger.warning(f"未知事件类型: {event_type}")
             return
@@ -105,6 +114,15 @@ class EventDispatcher(IEventDispatcher):
         logger.debug(f"注册事件处理器: {event_type}.{resolved_name} (priority={priority})")
 
     def unregister_handler(self, event_type: str, handler: Callable[..., Any]) -> bool:
+        """注销事件处理器
+
+        Args:
+            event_type: 事件类型
+            handler: 处理器函数
+
+        Returns:
+            是否成功注销
+        """
         if event_type not in self._handlers:
             return False
 
@@ -118,12 +136,27 @@ class EventDispatcher(IEventDispatcher):
     # ==================== 过滤器 ====================
 
     def add_filter(self, event_type: str, filter_func: FilterFunc) -> None:
+        """添加事件过滤器
+
+        Args:
+            event_type: 事件类型
+            filter_func: 过滤函数，返回 True 表示处理，False 表示跳过
+        """
         if event_type not in self._filters:
             self._filters[event_type] = []
         self._filters[event_type].append(filter_func)
         logger.debug(f"添加事件过滤器: {event_type}")
 
     def remove_filter(self, event_type: str, filter_func: FilterFunc) -> bool:
+        """移除事件过滤器
+
+        Args:
+            event_type: 事件类型
+            filter_func: 过滤函数
+
+        Returns:
+            是否成功
+        """
         if event_type not in self._filters:
             return False
         if filter_func in self._filters[event_type]:
@@ -133,10 +166,20 @@ class EventDispatcher(IEventDispatcher):
 
     # ==================== 分发 ====================
 
-    async def dispatch(self, event_type: str, data: Dict[str, Any]) -> None:
+    async def dispatch(self, event_type: str, data: dict[str, Any]) -> None:
+        """分发事件
+
+        Args:
+            event_type: 事件类型
+            data: 事件数据
+
+        Raises:
+            ValueError: 未知事件类型
+        """
         if event_type not in self._handlers:
             raise ValueError(f"未知事件类型: {event_type}")
 
+        # 检查过滤器
         if event_type in self._filters:
             for f in self._filters[event_type]:
                 try:
@@ -146,13 +189,14 @@ class EventDispatcher(IEventDispatcher):
                 except Exception as e:
                     logger.error(f"过滤器执行失败: {e}")
 
-        handlers: List[HandlerInfo] = self._handlers[event_type]
+        handlers: list[HandlerInfo] = self._handlers[event_type]
         if not handlers:
             return
 
         self._stats["total_dispatched"] += 1
         start_time: float = time.perf_counter()
 
+        # 并发执行所有处理器
         tasks = [self._execute_handler(h, data, event_type) for h in handlers]
 
         if tasks:
@@ -171,9 +215,19 @@ class EventDispatcher(IEventDispatcher):
     async def _execute_handler(
         self,
         handler_info: HandlerInfo,
-        data: Dict[str, Any],
+        data: dict[str, Any],
         event_type: str,
     ) -> Any:
+        """执行单个处理器
+
+        Args:
+            handler_info: 处理器信息
+            data: 事件数据
+            event_type: 事件类型
+
+        Returns:
+            处理器返回值
+        """
         handler: Callable[..., Any] = handler_info["handler"]
         name: str = handler_info["name"]
         is_async: bool = handler_info["is_async"]
@@ -184,7 +238,7 @@ class EventDispatcher(IEventDispatcher):
             if is_async:
                 result: Any = await handler(data)
             else:
-                loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
+                loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
                 result = await loop.run_in_executor(
                     self._executor,
                     lambda: handler(data),
@@ -200,12 +254,25 @@ class EventDispatcher(IEventDispatcher):
 
     # ==================== 查询 / 统计 ====================
 
-    def get_handler_count(self, event_type: Optional[str] = None) -> int:
+    def get_handler_count(self, event_type: str | None = None) -> int:
+        """获取处理器数量
+
+        Args:
+            event_type: 事件类型，None 表示所有类型
+
+        Returns:
+            处理器数量
+        """
         if event_type is None:
             return sum(len(h) for h in self._handlers.values())
         return len(self._handlers.get(event_type, []))
 
     def get_stats(self) -> StatsSnapshot:
+        """获取分发器统计信息
+
+        Returns:
+            统计信息快照
+        """
         snap: StatsSnapshot = {
             "total_dispatched": self._stats["total_dispatched"],
             "total_processing_time": self._stats["total_processing_time"],
@@ -219,6 +286,7 @@ class EventDispatcher(IEventDispatcher):
         return snap
 
     def reset_stats(self) -> None:
+        """重置统计信息"""
         self._stats = {
             "total_dispatched": 0,
             "total_processing_time": 0.0,
@@ -227,6 +295,7 @@ class EventDispatcher(IEventDispatcher):
         }
 
     def close(self) -> None:
+        """关闭分发器，释放资源"""
         self._executor.shutdown(wait=False)
         logger.info("事件分发器已关闭")
 
@@ -238,24 +307,57 @@ class PriorityEventDispatcher(EventDispatcher):
 
     def __init__(self, max_workers: int = 4) -> None:
         super().__init__(max_workers)
-        self._priority_groups: Dict[int, List[str]] = {}
+        self._priority_groups: dict[int, list[str]] = {}
 
     def register_handler(
         self,
         event_type: str,
         handler: Callable[..., Any],
         priority: int = 0,
-        name: Optional[str] = None,
+        name: str | None = None,
     ) -> None:
         super().register_handler(event_type, handler, priority, name)
 
+        # 维护优先级组
         resolved_name: str = name or getattr(handler, "__name__", "unknown")
         if priority not in self._priority_groups:
             self._priority_groups[priority] = []
         self._priority_groups[priority].append(f"{event_type}.{resolved_name}")
 
-    def get_handlers_by_priority(self, priority: int) -> List[str]:
+    def unregister_handler(self, event_type: str, handler: Callable[..., Any]) -> bool:
+        """注销事件处理器，并同步清理优先级组，避免 _priority_groups 无界增长"""
+        target: tuple[int, str] | None = None
+        for info in self._handlers.get(event_type, []):
+            if info["handler"] is handler:
+                target = (info["priority"], f"{event_type}.{info['name']}")
+                break
+
+        removed = super().unregister_handler(event_type, handler)
+        if removed and target is not None:
+            priority, key = target
+            group = self._priority_groups.get(priority)
+            if group:
+                if key in group:
+                    group.remove(key)
+                if not group:
+                    self._priority_groups.pop(priority, None)
+        return removed
+
+    def get_handlers_by_priority(self, priority: int) -> list[str]:
+        """获取指定优先级的处理器列表
+
+        Args:
+            priority: 优先级
+
+        Returns:
+            处理器名称列表
+        """
         return self._priority_groups.get(priority, [])
 
-    def get_all_priorities(self) -> List[int]:
+    def get_all_priorities(self) -> list[int]:
+        """获取所有优先级（降序）
+
+        Returns:
+            优先级列表
+        """
         return sorted(self._priority_groups.keys(), reverse=True)

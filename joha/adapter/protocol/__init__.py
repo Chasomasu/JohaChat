@@ -1,11 +1,10 @@
 """
-协议层 (Protocol Layer)
-提供 OneBot 协议解析、事件模型、API 封装与事件分发能力
+Protocol Layer —— 协议层
+负责事件模型、事件分发、消息段定义等协议相关逻辑
 """
 
 from __future__ import annotations
 
-from .api import BotAPI
 from .emoji_map import FACE_NAMES, get_face_name
 from .event_bus import EventBus
 from .event_dispatcher import EventDispatcher, PriorityEventDispatcher
@@ -25,17 +24,18 @@ from .events import (
     PrivateMessageEvent,
     RequestEvent,
 )
-from .interfaces import IBotAPI, IEventDispatcher
-from .message_segment import MessageSegment
+from .interfaces import (
+    APIResponse,
+    EventHandler,
+    IBotAPI,
+    IClient,
+    IConnectionEventListener,
+    IEventDispatcher,
+    MessageSegmentType,
+)
 
 __all__: list[str] = [
-    "BotAPI",
-    "MessageSegment",
-    "EventBus",
-    "EventDispatcher",
-    "PriorityEventDispatcher",
-    "IBotAPI",
-    "IEventDispatcher",
+    # 事件类
     "BaseEvent",
     "Message",
     "GroupMessageEvent",
@@ -50,6 +50,20 @@ __all__: list[str] = [
     "RequestEvent",
     "FriendRequestEvent",
     "GroupRequestEvent",
+    # 事件总线/分发
+    "EventBus",
+    "EventDispatcher",
+    "PriorityEventDispatcher",
+    # 接口
+    "IClient",
+    "IBotAPI",
+    "IConnectionEventListener",
+    "IEventDispatcher",
+    # 类型别名
+    "APIResponse",
+    "EventHandler",
+    "MessageSegmentType",
+    # 工具
     "FACE_NAMES",
     "get_face_name",
 ]

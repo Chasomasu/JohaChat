@@ -1,24 +1,20 @@
 """
-传输层 (Transport Layer)
-提供 WebSocket 连接管理与原始消息收发能力
+Transport Layer —— 传输层
+负责底层连接管理、消息收发、API 调用
 """
 
 from __future__ import annotations
 
-from .client import NapCatClient
-from .interfaces import (
-    APIResponse,
-    EventHandler,
-    IClient,
-    IConnectionEventListener,
-    MessageSegmentType,
-)
+from .api import BotAPI
+from .api_methods import OneBotApi
+from .client import OneBotClient
+from .connection import OneBotConnection
+from .segment import MessageSegment
 
 __all__: list[str] = [
-    "NapCatClient",
-    "IClient",
-    "IConnectionEventListener",
-    "APIResponse",
-    "EventHandler",
-    "MessageSegmentType",
+    "OneBotConnection",
+    "OneBotClient",
+    "MessageSegment",
+    "OneBotApi",
+    "BotAPI",
 ]

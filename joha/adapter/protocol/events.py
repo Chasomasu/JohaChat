@@ -5,18 +5,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Self
+from typing import Any, Self
 
-from joha.adapter.protocol.emoji_map import get_face_name
+from .emoji_map import get_face_name
 
 logger = logging.getLogger(__name__)
 
 # ---- 类型别名 ----
-MessageSegment = Dict[str, Any]
-SenderInfo = Dict[str, Any]
-EventData = Dict[str, Any]
+MessageSegment = dict[str, Any]
+SenderInfo = dict[str, Any]
+EventData = dict[str, Any]
 
 
 @dataclass
@@ -24,21 +25,21 @@ class Message:
     """消息内容"""
     plain_text: str = ""
     raw_message: str = ""
-    segments: List[MessageSegment] = field(default_factory=list)
-    face_ids: List[int] = field(default_factory=list)
-    face_names: List[str] = field(default_factory=list)
-    has_dice: bool = False
-    has_rps: bool = False
-    has_poke: bool = False
-    has_sticker: bool = False
+    segments: list[MessageSegment] = field(default_factory=list)
+    face_ids: list[int] = field(default_factory=list)        # 表情 ID 列表
+    face_names: list[str] = field(default_factory=list)      # 表情名称列表
+    has_dice: bool = False                                    # 是否含骰子
+    has_rps: bool = False                                     # 是否含猜拳
+    has_poke: bool = False                                    # 是否含戳一戳
+    has_sticker: bool = False                                 # 是否含收藏表情包
 
     @classmethod
     def from_raw(cls, value: Any, raw_message: str = "") -> Self:
         if isinstance(value, list):
-            text_parts: List[str] = []
-            segments: List[MessageSegment] = []
-            face_ids: List[int] = []
-            face_names: List[str] = []
+            text_parts: list[str] = []
+            segments: list[MessageSegment] = []
+            face_ids: list[int] = []
+            face_names: list[str] = []
             has_sticker = False
 
             for item in value:
@@ -97,6 +98,7 @@ class Message:
         return cls(plain_text=text, raw_message=raw_message or text)
 
     def get_plain_text(self) -> str:
+        """获取纯文本消息"""
         return self.plain_text or self.raw_message
 
 
@@ -109,6 +111,14 @@ class BaseEvent:
 
     @classmethod
     def from_dict(cls, data: EventData) -> Self:
+        """从字典创建事件实例
+
+        Args:
+            data: 事件原始数据字典
+
+        Returns:
+            事件实例
+        """
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
@@ -125,19 +135,30 @@ class GroupMessageEvent(BaseEvent):
     raw_message: str = ""
     font: int = 0
     sender: SenderInfo = field(default_factory=dict)
-    at_user_ids: list = field(default_factory=list)
-    reply_message_id: Optional[int] = None
+    at_user_ids: list = field(default_factory=list)          # @ 的用户 ID 列表
+    reply_message_id: int | None = None                    # 回复的消息 ID
+    reply_sender_user_id: int | None = None                # 被回复消息的发送者 QQ
 
     @classmethod
     def from_dict(cls, data: EventData) -> Self:
+        """从字典创建群消息事件实例
+
+        Args:
+            data: 事件原始数据字典
+
+        Returns:
+            GroupMessageEvent 实例
+        """
         raw_message: str = str(data.get("raw_message", ""))
         msg = Message.from_raw(data.get("message", raw_message), raw_message)
 
         snd: SenderInfo = data.get("sender", {})
         uname: str = str(snd.get("nickname", "") or snd.get("card", ""))
 
+        # 从消息段中提取 @、reply 信息
         at_user_ids: list = []
-        reply_message_id: Optional[int] = None
+        reply_message_id: int | None = None
+        reply_sender_user_id: int | None = None
         for seg in msg.segments:
             seg_type = seg.get("type", "")
             seg_data = seg.get("data", {})
@@ -147,12 +168,14 @@ class GroupMessageEvent(BaseEvent):
                     try:
                         at_user_ids.append(int(qq))
                     except (ValueError, TypeError):
-                        pass
+                        # qq 字段格式异常时留痕，便于排查上游协议变更
+                        logger.debug("at 段 qq 字段无法解析为整数: %r", qq)
             elif seg_type == "reply":
-                try:
+                with contextlib.suppress(ValueError, TypeError):
                     reply_message_id = int(seg_data.get("id", 0))
-                except (ValueError, TypeError):
-                    pass
+                # 回复段中携带原消息发送者 QQ（NapCat 标准）
+                with contextlib.suppress(ValueError, TypeError):
+                    reply_sender_user_id = int(seg_data.get("qq", 0))
 
         return cls(
             time=int(data.get("time", 0)),
@@ -170,6 +193,7 @@ class GroupMessageEvent(BaseEvent):
             sender=snd,
             at_user_ids=at_user_ids,
             reply_message_id=reply_message_id,
+            reply_sender_user_id=reply_sender_user_id,
         )
 
 
@@ -187,11 +211,19 @@ class PrivateMessageEvent(BaseEvent):
 
     @classmethod
     def from_dict(cls, data: EventData) -> Self:
+        """从字典创建私聊消息事件实例
+
+        Args:
+            data: 事件原始数据字典
+
+        Returns:
+            PrivateMessageEvent 实例
+        """
         raw_message: str = str(data.get("raw_message", ""))
         msg = Message.from_raw(data.get("message", raw_message), raw_message)
 
         snd: SenderInfo = data.get("sender", {})
-        uname: str = str(
+        user_name = str(
             data.get("user_name", "")
             or snd.get("nickname", "")
             or snd.get("card", "")
@@ -205,7 +237,7 @@ class PrivateMessageEvent(BaseEvent):
             sub_type=str(data.get("sub_type", "")),
             message_id=int(data.get("message_id", 0)),
             user_id=int(data.get("user_id", 0)),
-            user_name=uname,  # 使用计算好的 uname 而不是重新从 data 获取
+            user_name=user_name,
             message=msg,
             raw_message=str(data.get("raw_message", "")),
             font=int(data.get("font", 0)),
@@ -250,6 +282,7 @@ class NoticeEvent(BaseEvent):
 
 @dataclass
 class GroupIncreaseNotice(NoticeEvent):
+    """群成员增加"""
     sub_type: str = ""
     operator_id: int = 0
 
@@ -269,6 +302,7 @@ class GroupIncreaseNotice(NoticeEvent):
 
 @dataclass
 class GroupDecreaseNotice(NoticeEvent):
+    """群成员减少"""
     sub_type: str = ""
     operator_id: int = 0
 
@@ -288,6 +322,7 @@ class GroupDecreaseNotice(NoticeEvent):
 
 @dataclass
 class GroupBanNotice(NoticeEvent):
+    """群禁言"""
     sub_type: str = ""
     operator_id: int = 0
     duration: int = 0
@@ -309,6 +344,7 @@ class GroupBanNotice(NoticeEvent):
 
 @dataclass
 class GroupRecallNotice(NoticeEvent):
+    """群消息撤回"""
     operator_id: int = 0
     message_id: int = 0
 
@@ -328,6 +364,7 @@ class GroupRecallNotice(NoticeEvent):
 
 @dataclass
 class FriendRecallNotice(NoticeEvent):
+    """好友消息撤回"""
     message_id: int = 0
 
     @classmethod
@@ -344,6 +381,7 @@ class FriendRecallNotice(NoticeEvent):
 
 @dataclass
 class PokeNotice(NoticeEvent):
+    """戳一戳通知"""
     target_id: int = 0
 
     @classmethod
@@ -361,6 +399,7 @@ class PokeNotice(NoticeEvent):
 
 @dataclass
 class RequestEvent(BaseEvent):
+    """请求事件基类（好友申请、群邀请等）"""
     request_type: str = ""
     user_id: int = 0
     comment: str = ""
@@ -391,6 +430,8 @@ class RequestEvent(BaseEvent):
 
 @dataclass
 class FriendRequestEvent(RequestEvent):
+    """好友申请"""
+
     @classmethod
     def _build(cls, data: EventData) -> Self:
         return cls(
@@ -406,6 +447,7 @@ class FriendRequestEvent(RequestEvent):
 
 @dataclass
 class GroupRequestEvent(RequestEvent):
+    """群邀请 / 加群申请"""
     group_id: int = 0
     sub_type: str = ""
 
