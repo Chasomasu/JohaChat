@@ -1,19 +1,14 @@
 {
   "bot_nicknames": [
     "马苏",
-    "JOHA",
-    "dew",
-    "麻酥",
-    "joha",
-    "机器人",
-    "马斯",
-    "bot",
-    "馬蘇",
-    "小助手"
+    "MASU",
+    "masu",
+    "馬蘇"
   ],
-  "feedback_weights": {
+  "weights": {
     "at_bot": 2.5,
     "reply_to_bot": 2.0,
+    "private": 1.5,
     "nickname": 2.0,
     "command": 3.0,
     "question": 1.5,
@@ -43,10 +38,6 @@
     "dead_score": 0.3,
     "quiet_mpm": 3,
     "quiet_score": 0.1,
-    "high_approval_rate": 0.7,
-    "high_approval_score": 0.5,
-    "low_approval_rate": 0.3,
-    "low_approval_score": -0.4,
     "active_human_score": -0.5
   },
   "length_bonuses": {
@@ -72,20 +63,13 @@
   "continuation_coefficient": 0.15,
   "topic_relevance_coefficient": 0.15,
   "intent_pattern_multiplier": 0.3,
-  "feedback_adjustment_ratio": 0.3,
-  "feedback_side_multiplier": 0.5,
-  "intent_feedback_mapping": {
-    "question": "question",
-    "command": "command",
-    "emotion": "emotion",
-    "chat": "topic_relevance",
-    "spam": "spam_penalty"
-  },
   "threshold_adjustments": {
-    "approval_high_delta": -0.05,
-    "approval_low_delta": 0.05,
     "question_delta": -0.05,
-    "spam_delta": 0.2
+    "spam_delta": 0.2,
+    "programming_delta": -0.1,
+    "programming_extra_weight": 1.2,
+    "continuation_extra_weight": 0.8,
+    "social_intent_weight": 0.6
   },
   "busy_threshold_mpm": 25,
   "quiet_threshold_mpm": 2
