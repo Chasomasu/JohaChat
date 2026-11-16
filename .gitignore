@@ -1,64 +1,40 @@
-# Python
+# ── Python ──
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
+.eggs/
+build/
+dist/
 
-# 虚拟环境
-venv/
-env/
-ENV/
+# ── 测试/检查缓存 ──
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# 数据文件（运行时数据目录，整目录忽略）
+# ── 运行时数据（聊天记录、用户资产、状态、日志、凭证）──
+data/
+export/
+.screenshots/
+# 旧版运行时数据与日志（已迁移至 data/）
 johadata/
 log/
-*.log
-backups/
-joha.out
 
-# 配置文件（敏感信息）
-joha/config/config.json
-api_config.json
+# ── 本地连接配置（含 ws_token 等凭据，仅保留 example 模板）──
+joha/adapter/connection.yaml
+
+# ── 本地环境与密钥 ──
+.venv/
+venv/
+env/
 .env
+*.pem
+*.key
 
-# 人设数据（运行时数据，personas.json 含群绑定/活跃状态）
-joha/config/personas/
-
-# 测试与工具缓存
-.pytest_cache/
-.zcode/
-
-# Napcat
-napcat/
-
-# 清理脚本和备份
-find_duplicates.py
-cleanup_duplicates.py
-backup_duplicates/
-
-# 其他
+# ── 系统/编辑器 ──
 .DS_Store
 Thumbs.db
+.idea/
+.vscode/
