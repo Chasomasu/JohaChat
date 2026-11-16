@@ -1,9 +1,9 @@
 """
 Provider 抽象层
-统一管理所有 AI Provider（OpenAI 兼容），按 role 区分用途（classifier / chat）
+统一管理所有 AI Provider（OpenAI 兼容），按 role 区分用途（chat 等）
 """
 import threading
-from typing import Optional, List, Dict
+
 from joha.config.logger import tprint
 
 
@@ -40,16 +40,16 @@ class ProviderManager:
             return
         self._initialized = True
         self._lock = threading.RLock()
-        self._providers: Dict[str, Provider] = {}
-        self._default_for_role: Dict[str, str] = {}
+        self._providers: dict[str, Provider] = {}
+        self._default_for_role: dict[str, str] = {}
         self._load()
 
     def _load(self):
         from joha.config.config_manager import config as config_manager
 
-        # 从 llm.providers 获取配置
-        providers_cfg: List[Dict] = config_manager.get("llm.providers", [])
-            
+        # 从 chat-llm.providers 获取配置
+        providers_cfg: list[dict] = config_manager.get("chat-llm.providers", [])
+
         for p in providers_cfg:
             name = p.get("name", "")
             role = p.get("role", "chat")
@@ -60,7 +60,7 @@ class ProviderManager:
 
             if not name or not api_key:
                 continue
-            
+
             # 跳过禁用的提供商
             if disabled:
                 tprint("warning", f"[ProviderManager] 跳过禁用的提供商: {name} (原因: {p.get('disabled_reason', '未说明')})")
@@ -77,10 +77,10 @@ class ProviderManager:
             self._default_for_role.clear()
             self._load()
 
-    def get(self, name: str) -> Optional[Provider]:
+    def get(self, name: str) -> Provider | None:
         return self._providers.get(name)
 
-    def get_default(self, role: str) -> Optional[Provider]:
+    def get_default(self, role: str) -> Provider | None:
         name = self._default_for_role.get(role)
         if name:
             return self._providers.get(name)
@@ -89,18 +89,18 @@ class ProviderManager:
                 return p
         return None
 
-    def list_by_role(self, role: str) -> List[Provider]:
+    def list_by_role(self, role: str) -> list[Provider]:
         return [p for p in self._providers.values() if p.role == role]
 
-    def list_all(self) -> List[Provider]:
+    def list_all(self) -> list[Provider]:
         return list(self._providers.values())
 
     def add_or_update(self, name: str, role: str, api_key: str, base_url: str, model: str, default: bool = False):
         from joha.config.config_manager import config as config_manager
 
-        # 从 llm.providers 获取配置
-        providers_cfg: List[Dict] = config_manager.get("llm.providers", [])
-            
+        # 从 chat-llm.providers 获取配置
+        providers_cfg: list[dict] = config_manager.get("chat-llm.providers", [])
+
         found = False
         for p in providers_cfg:
             if p.get("name") == name:
@@ -115,21 +115,39 @@ class ProviderManager:
                 if p.get("name") != name and p.get("role") == role:
                     p["default"] = False
 
-        config_manager.set("llm.providers", providers_cfg)
+        config_manager.set("chat-llm.providers", providers_cfg)
         config_manager.save()
         self.reload()
 
     def remove(self, name: str):
         from joha.config.config_manager import config as config_manager
 
-        # 从 llm.providers 获取配置
-        providers_cfg: List[Dict] = config_manager.get("llm.providers", [])
-            
+        # 从 chat-llm.providers 获取配置
+        providers_cfg: list[dict] = config_manager.get("chat-llm.providers", [])
+
         providers_cfg = [p for p in providers_cfg if p.get("name") != name]
-        
-        config_manager.set("llm.providers", providers_cfg)
+
+        config_manager.set("chat-llm.providers", providers_cfg)
         config_manager.save()
         self.reload()
 
 
 provider_manager = ProviderManager()
+
+
+def provider_chain(role: str = "chat") -> list[dict]:
+    """返回该角色的 Provider 候选链：active 优先，其余未禁用的按配置顺序兜底。
+
+    直接读配置，保证 switch_provider 后立即生效（不依赖 ProviderManager 的缓存）。
+    """
+    from joha.config.config_manager import config as config_manager
+
+    active = config_manager.get_active_provider(role=role)
+    providers = [
+        p for p in config_manager.get_llm_providers(role)
+        if not p.get("disabled", False)
+    ]
+    if not active:
+        return providers
+    active_name = active.get("name")
+    return [active] + [p for p in providers if p.get("name") != active_name]

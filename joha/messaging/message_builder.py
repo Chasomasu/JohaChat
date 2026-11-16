@@ -1,116 +1,162 @@
 """
 统一消息构建器
+将 service._handle_active_mode 与 AIBot.build_messages 的重复逻辑合并
 
-三层记忆架构：
-- 第一层：群对话记忆（group_conversation）— 群聊时加载完整对话流
-- 第二层：群长期记忆（group_memory）— 摘要 + 话题 + 事实
-- 第三层：用户画像/风格（style_learner）— 始终加载
+上下文由群对话记录和用户画像/风格组成。
 """
-from typing import List, Dict, Optional
 
-from joha.managers.personas import get_persona, get_persona_by_group
-from joha.managers.history_manager import history_manager
-from joha.managers.style_learner import style_learner
-from joha.managers.group_conversation import group_conversation
-from joha.managers.group_memory import group_memory_manager
-from joha.config.logger import tprint
+from joha.runtime.runtime_info import build_self_model_prompt
 
 
 class MessageBuilder:
 
-    def __init__(self):
-        self.tool_registry = None
+    def __init__(self, style_learner=None, group_conversation=None,
+                 persona_manager=None, group_memory=None):
+        self._style_learner = style_learner
+        self._group_conversation = group_conversation
+        self._persona_manager = persona_manager
+        self._group_memory = group_memory
 
     def build(
         self,
         user_id: str,
         message: str,
         images: list = None,
-        persona_name: str = "joha",
+        persona_name: str = None,
         history: list = None,
         include_style: bool = True,
-        history_limit: int = 10,
-        group_id: Optional[str] = None,
-    ) -> List[Dict]:
+        history_limit: int = 30,
+        group_id: str | None = None,
+    ) -> list[dict]:
         images = images or []
 
-        persona = self._resolve_persona(group_id, persona_name)
+        # 人设优先级：群绑定 > 显式指定 > 全局活跃人设
+        if self._persona_manager:
+            resolve = self._persona_manager.resolve_persona
+        else:
+            from joha.managers.persona_manager import resolve_persona as resolve
+        persona = resolve(group_id, persona_name)
         system_prompt = persona.get("system_prompt",
             "你是一个真实的大学生，说话自然随意，像普通人聊天。回复简短自然，不超过20字。")
 
-        # 检测用户是否称呼了AI的名字，如果是则强化自我认同
         if self._check_name_call(message):
             system_prompt += "\n\n【重要】用户正在称呼你的名字！你必须以第一人称明确回应自己的身份，表现出自我认同。例如：'对啊，我就是joha/马苏'、'嗯，我在呢'等自然的回应方式。"
 
-        # 检测是否为合并消息（多条消息）
         if '\n' in message:
             message_lines = [line.strip() for line in message.split('\n') if line.strip()]
             if len(message_lines) > 1:
                 system_prompt += f"\n\n【注意】用户连续发送了{len(message_lines)}条消息，这些是同一时间段内的连续发言。请综合考虑所有消息的语境进行回复，不要逐条回应。"
 
         if include_style:
-            style_prompt = style_learner.get_user_style_prompt(user_id)
+            sl = self._style_learner
+            if sl is None:
+                from joha.managers.style_learner import style_learner as sl
+            style_prompt = sl.get_user_style_prompt(user_id)
             if style_prompt:
                 system_prompt += "\n\n" + style_prompt
 
-        # 工具调用说明：具体工具的名称/参数/用途由 function-calling schema 提供，
-        # 此处只补充"何时该用工具"的行为引导，避免与 schema 重复描述
-        if self.tool_registry and self.tool_registry.get_tool_names():
-            system_prompt += "\n\n【可用工具】需要实时信息或网页内容时请直接调用工具，不要仅凭记忆回答。"
+        # 注入运行时自我模型（事实层 + 角色/事实分离），每轮都注入，
+        # 让 LLM 稳定认知自身身份、模型与工具系统，而非靠人设“自己悟到”。
+        # 身份名必须与本轮生效人设一致，否则会与人设产生身份冲突。
+        self_model = build_self_model_prompt(
+            agent_name=persona.get("display_name") or persona.get("name") or "joha",
+        )
+        if self_model:
+            system_prompt += "\n\n" + self_model
+
+        # 群长期记忆：话题、长期事实、群聊摘要（仅在群聊中注入）
+        if group_id:
+            gm = self._group_memory
+            if gm is None:
+                from joha.managers.group_memory import group_memory_manager as gm
+            memory_block = gm.get_memory_block(str(group_id))
+            if memory_block:
+                system_prompt += "\n\n" + memory_block
 
         context_messages = [{"role": "system", "content": system_prompt}]
 
-        # 第二层：群长期记忆
         if group_id:
-            memory_block = group_memory_manager.get_memory_block(str(group_id))
-            if memory_block:
-                context_messages.insert(1, {"role": "system", "content": memory_block})
+            gc = self._group_conversation
+            if gc is None:
+                from joha.managers.group_conversation import group_conversation as gc
+            # 只把当前人设自己说过的话当成本人发言，避免串味
+            conv_context = gc.get_context(
+                str(group_id), limit=history_limit,
+                persona=persona.get("name"),
+            )
+            context_messages.extend(conv_context)
 
-        # 第一层：群对话记忆（已包含各用户发言 + 机器人回复的完整对话流）
-        has_group_context = False
-        if group_id:
-            conv_context = group_conversation.get_context(str(group_id), limit=history_limit)
-            if conv_context:
-                context_messages.extend(conv_context)
-                has_group_context = True
+        # 个人历史（跨会话记忆）：按时间顺序注入为用户/助手消息，
+        # 让 LLM 看到该用户此前说过什么，而不仅依赖群上下文。
+        # 记录格式：{timestamp, group_id, message[, response]}
+        if history:
+            for rec in history:
+                if not isinstance(rec, dict):
+                    continue
+                text = (rec.get("message") or "").strip()
+                if text:
+                    context_messages.append({"role": "user", "content": text})
+                reply = (rec.get("response") or "").strip()
+                if reply:
+                    context_messages.append({"role": "assistant", "content": reply})
 
-        # 第三层：用户历史（仅在无群对话记忆时补充，避免与第一层重复注入）
-        if not has_group_context:
-            if history is None:
-                history = history_manager.load_history(user_id, group_id=group_id)
-            if isinstance(history, list):
-                for h in history[-history_limit:]:
-                    if isinstance(h, dict):
-                        if h.get("message"):
-                            context_messages.append({"role": "user", "content": h["message"]})
-
-        # 当前消息
         if images:
             content_parts = []
             prompt_text = message if message else "看看这张图，用一句话描述你觉得有趣的地方"
-            content_parts.append({"type": "text", "text": prompt_text})
+            content_parts.append({
+                "type": "text",
+                "text": f"【当前用户主要请求开始】\n{prompt_text}\n【当前用户主要请求结束】",
+            })
             for img_url in images:
                 content_parts.append({"type": "image_url", "image_url": {"url": img_url}})
             context_messages.append({"role": "user", "content": content_parts})
         else:
-            context_messages.append({"role": "user", "content": message})
+            context_messages.append({
+                "role": "user",
+                "content": f"【当前用户主要请求开始】\n{message}\n【当前用户主要请求结束】",
+            })
 
         return context_messages
 
-    def _resolve_persona(self, group_id: Optional[str], persona_name: str) -> dict:
-        """按群选择人设：默认人设(joha)在绑定群时按群绑定解析，其余按名称取"""
-        if group_id and persona_name == "joha":
-            return get_persona_by_group(group_id)
-        return get_persona(persona_name)
+    def build_system_prompt(self, user_id: str, persona_name: str = None,
+                            include_style: bool = True, group_id: str | None = None) -> str:
+        if self._persona_manager:
+            resolve = self._persona_manager.resolve_persona
+        else:
+            from joha.managers.persona_manager import resolve_persona as resolve
+        persona = resolve(group_id, persona_name)
+        system_prompt = persona.get("system_prompt",
+            "你是一个真实的大学生，说话自然随意，像普通人聊天。回复简短自然，不超过20字。")
+
+        if include_style:
+            sl = self._style_learner
+            if sl is None:
+                from joha.managers.style_learner import style_learner as sl
+            style_prompt = sl.get_user_style_prompt(user_id)
+            if style_prompt:
+                system_prompt += "\n\n" + style_prompt
+
+        return system_prompt
+
+    def _get_tool_descriptions(self) -> str:
+        """获取工具描述文本"""
+        try:
+            from joha.runtime.tool_registry import get_tool_registry
+            registry = get_tool_registry()
+            return registry.get_tool_descriptions()
+        except Exception:
+            return ""
 
     def _check_name_call(self, message: str) -> bool:
         """检测用户是否称呼了AI的名字"""
         if not message:
             return False
 
-        from joha.decision.reply_decision import reply_cfg
+        # 从配置中获取bot昵称列表
+        from joha.decision.reply_config import reply_cfg
         bot_names = reply_cfg.bot_nicknames
 
+        # 检查消息中是否包含任何bot昵称
         message_lower = message.lower()
         for name in bot_names:
             if name.lower() in message_lower:

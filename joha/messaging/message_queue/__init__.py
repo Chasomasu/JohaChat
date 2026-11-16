@@ -1,13 +1,15 @@
-"""消息队列包 — 数据模型与队列管理器。"""
+"""消息队列包 — 数据模型、LLM 合并判断与队列管理器。"""
 from .manager import MessageQueueManager
+from .merger import LLMergeJudge
 from .models import MergedMessage, QueuedMessage
 
-# 全局消息队列管理器实例（参数从 config.json 的 message_queue 段读取）
-message_queue_manager = MessageQueueManager()
+# 全局实例
+message_queue_manager = MessageQueueManager(merge_window=120.0)
 
 __all__ = [
+    "QueuedMessage",
+    "MergedMessage",
+    "LLMergeJudge",
     "MessageQueueManager",
     "message_queue_manager",
-    "MergedMessage",
-    "QueuedMessage",
 ]

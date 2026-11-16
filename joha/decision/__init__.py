@@ -1,19 +1,26 @@
 # 决策模块 - 回复决策、冷却管理
-from .reply_decision import MessageContext, should_reply, compute_reply_prob
 from .cooldown import cooldown_manager
 
-# 决策引擎（总分架构的"总"）
-from .decision_engine import DecisionEngine, get_decision_engine, EngineResult
-
-# 工具模块已迁移至 joha/tools/
-def __getattr__(name):
-    import importlib
-    _tool_names = {'SearchTool', 'WebpageTool'}
-    if name in _tool_names:
-        return getattr(importlib.import_module('joha.tools'), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# 决策流水线
+from .decision_engine import (
+    DecisionEngine,
+    DecisionPipeline,
+    EngineResult,
+    PipelineResult,
+    get_decision_engine,
+    get_decision_pipeline,
+)
+from .reply_decision import (
+    MessageContext,
+    build_context,
+    compute_reply_prob,
+    evaluate_reply,
+    should_reply,
+)
 
 __all__ = [
-    'MessageContext', 'should_reply', 'compute_reply_prob', 'cooldown_manager',
+    'MessageContext', 'should_reply', 'compute_reply_prob', 'evaluate_reply', 'build_context',
+    'cooldown_manager',
+    'DecisionPipeline', 'get_decision_pipeline', 'PipelineResult',
     'DecisionEngine', 'get_decision_engine', 'EngineResult',
 ]

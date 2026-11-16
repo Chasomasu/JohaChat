@@ -1,19 +1,19 @@
 """
-群组状态追踪器 v2.0 - JSON 持久化版
+群组状态追踪器 - JSON 持久化版
 实时追踪每个群的消息频率、活跃话题、上下文等信息
 重启后恢复状态计数和话题数据
 """
 
-import time
-import re
 import json
 import os
+import re
 import threading
-from collections import deque, Counter
-from typing import Dict, List, Optional, Tuple
+import time
+from collections import Counter, deque
 from dataclasses import dataclass, field
 
-from joha.config.paths import GROUP_STATES_FILE as GROUP_STATE_FILE
+from joha.config.paths import GROUP_STATE_FILE
+from joha.utils.fileio import atomic_write_json
 
 
 @dataclass
@@ -21,24 +21,18 @@ class GroupState:
     group_id: str
     message_buffer: deque = field(default_factory=lambda: deque(maxlen=100))
     bot_reply_buffer: deque = field(default_factory=lambda: deque(maxlen=50))
-    recent_bot_msg_ids: set = field(default_factory=set)  # 最近机器人发送的消息 ID，用于快速判断 reply_to_bot
-    user_message_counts: Dict[str, int] = field(default_factory=dict)
+    user_message_counts: dict[str, int] = field(default_factory=dict)
     last_bot_msg: str = ""
     last_msg_from_bot: bool = False
     total_messages: int = 0
     bot_replies: int = 0
-    positive_feedbacks: int = 0
-    negative_feedbacks: int = 0
     last_active_ts: float = 0.0
     learned_topics: Counter = field(default_factory=Counter)
     last_topic_update: float = 0.0
     _db_sync_count: int = 0
-    
-    # 持久化话题的最大数量，超出后仅保留计数最高的
-    MAX_PERSISTENT_TOPICS: int = 200
 
     # 用于JSON序列化的字段
-    persistent_topics: Dict[str, int] = field(default_factory=dict)
+    persistent_topics: dict[str, int] = field(default_factory=dict)
 
     @property
     def msg_per_minute(self) -> float:
@@ -51,13 +45,6 @@ class GroupState:
         now = time.time()
         recent = [ts for ts, _ in self.message_buffer if now - ts < 300]
         return len(recent) / 5.0
-
-    @property
-    def approval_rate(self) -> float:
-        total = self.positive_feedbacks + self.negative_feedbacks
-        if total == 0:
-            return 0.5
-        return self.positive_feedbacks / total
 
     @property
     def is_active_conversation(self) -> bool:
@@ -84,17 +71,10 @@ class GroupState:
         self._db_sync_count += 1
         # 注意：实际保存在 GroupStateManager.record_message 中处理
 
-    def record_feedback(self, positive: bool = True):
-        if positive:
-            self.positive_feedbacks += 1
-        else:
-            self.negative_feedbacks += 1
-        # 注意：实际保存在 GroupStateManager.record_feedback 中处理
-
-    def get_top_topics(self, top_k: int = 10) -> List[Tuple[str, int]]:
-        combined = Counter(self.persistent_topics)
-        combined.update(self.learned_topics)
-        return combined.most_common(top_k)
+    def get_top_topics(self, top_k: int = 10) -> list[tuple[str, int]]:
+        topics = Counter(self.persistent_topics)
+        topics.update(self.learned_topics)
+        return topics.most_common(top_k)
 
     def update_topics(self, text: str):
         words = re.findall(r'[\u4e00-\u9fff]{2,4}', text)
@@ -107,34 +87,32 @@ class GroupState:
         if self._db_sync_count % 15 == 0:
             # 将学习的话题合并到持久化话题中
             self._sync_topics_to_file()
-    
-    def to_dict(self) -> Dict:
+
+    def to_dict(self) -> dict:
         """转换为字典用于JSON序列化"""
+        topics = Counter(self.persistent_topics)
+        topics.update(self.learned_topics)
         return {
             "group_id": self.group_id,
             "total_messages": self.total_messages,
             "bot_replies": self.bot_replies,
-            "positive_feedbacks": self.positive_feedbacks,
-            "negative_feedbacks": self.negative_feedbacks,
             "last_bot_msg": self.last_bot_msg,
             "last_msg_from_bot": self.last_msg_from_bot,
             "last_active_ts": self.last_active_ts,
-            "persistent_topics": dict(self.persistent_topics),
+            "persistent_topics": dict(topics),
         }
-    
+
     @classmethod
-    def from_dict(cls, data: Dict) -> "GroupState":
+    def from_dict(cls, data: dict) -> "GroupState":
         """从字典创建GroupState"""
         state = cls(group_id=data.get("group_id", ""))
         state.total_messages = data.get("total_messages", 0)
         state.bot_replies = data.get("bot_replies", 0)
-        state.positive_feedbacks = data.get("positive_feedbacks", 0)
-        state.negative_feedbacks = data.get("negative_feedbacks", 0)
         state.last_bot_msg = data.get("last_bot_msg", "")
         state.last_msg_from_bot = data.get("last_msg_from_bot", False)
         state.last_active_ts = data.get("last_active_ts", 0.0)
         state.persistent_topics = data.get("persistent_topics", {})
-        # learned_topics 仅保存本次运行新增的话题，避免与持久化数据重复计数
+        # 持久化话题已是历史累计值，learned 只装本次运行新增，否则每次重载都会重复计数
         state.learned_topics = Counter()
         return state
 
@@ -150,58 +128,45 @@ class GroupState:
             self.persistent_topics[topic] = self.persistent_topics.get(topic, 0) + count
         self.learned_topics.clear()
 
-        # 剪枝：仅保留计数最高的若干话题，避免无界增长
-        if len(self.persistent_topics) > self.MAX_PERSISTENT_TOPICS:
-            top = sorted(
-                self.persistent_topics.items(),
-                key=lambda kv: kv[1],
-                reverse=True,
-            )[:self.MAX_PERSISTENT_TOPICS]
-            self.persistent_topics = dict(top)
-
 
 class GroupStateManager:
 
     def __init__(self):
-        self._states: Dict[str, GroupState] = {}
-        # 可重入锁：既保护 _states 的并发读写，也串行化文件读写
+        self._states: dict[str, GroupState] = {}
         self._lock = threading.RLock()
         self._load_from_file()
-    
+
     def _load_from_file(self):
         """从文件加载群组状态"""
-        with self._lock:
-            try:
-                if os.path.exists(GROUP_STATE_FILE):
-                    with open(GROUP_STATE_FILE, "r", encoding="utf-8") as f:
-                        data = json.load(f)
+        try:
+            if os.path.exists(GROUP_STATE_FILE):
+                with open(GROUP_STATE_FILE, encoding="utf-8") as f:
+                    data = json.load(f)
 
-                    for group_id, state_data in data.items():
-                        self._states[group_id] = GroupState.from_dict(state_data)
+                for group_id, state_data in data.items():
+                    self._states[group_id] = GroupState.from_dict(state_data)
 
-                    if self._states:
-                        from joha.config.logger import tprint
-                        tprint("info", f"[GroupState] 已恢复 {len(self._states)} 个群组状态")
-            except Exception as e:
-                from joha.config.logger import tprint
-                tprint("error", f"[GroupState] 加载群组状态失败: {e}")
+                if self._states:
+                    from joha.config.logger import tprint
+                    tprint("info", f"[GroupState] 已恢复 {len(self._states)} 个群组状态")
+        except Exception as e:
+            from joha.config.logger import tprint
+            tprint("error", f"[GroupState] 加载群组状态失败: {e}")
 
-    def _save_to_file(self):
-        """保存所有群组状态到文件"""
-        with self._lock:
-            try:
-                storage_dir = os.path.dirname(GROUP_STATE_FILE)
-                os.makedirs(storage_dir, exist_ok=True)
+    def _save_to_file_unlocked(self):
+        """保存所有群组状态到文件（调用方需持有锁）"""
+        try:
+            storage_dir = os.path.dirname(GROUP_STATE_FILE)
+            os.makedirs(storage_dir, exist_ok=True)
 
-                data = {}
-                for group_id, state in self._states.items():
-                    data[group_id] = state.to_dict()
+            data = {}
+            for group_id, state in self._states.items():
+                data[group_id] = state.to_dict()
 
-                with open(GROUP_STATE_FILE, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-            except Exception as e:
-                from joha.config.logger import tprint
-                tprint("error", f"[GroupState] 保存群组状态失败: {e}")
+            atomic_write_json(GROUP_STATE_FILE, data)
+        except Exception as e:
+            from joha.config.logger import tprint
+            tprint("error", f"[GroupState] 保存群组状态失败: {e}")
 
     def get(self, group_id: str) -> GroupState:
         with self._lock:
@@ -211,37 +176,22 @@ class GroupStateManager:
             return self._states[group_id]
 
     def record_message(self, group_id: str, user_id: str, text: str, is_bot: bool = False):
-        state = self.get(group_id)
-        state.record_message(user_id, text, is_bot)
-        if not is_bot:
-            state.update_topics(text)
-        
-        # 每20条消息保存一次
-        if state._db_sync_count % 20 == 0:
-            self._save_to_file()
-
-    def record_bot_reply(self, group_id: str, text: str, msg_id: int = 0):
-        self.record_message(group_id, "bot", text, is_bot=True)
-        if msg_id:
+        with self._lock:
             state = self.get(group_id)
-            state.recent_bot_msg_ids.add(msg_id)
-            # 只保留最近 100 条，避免无限增长
-            if len(state.recent_bot_msg_ids) > 100:
-                # 无法精确淘汰最旧的，直接清空重建（极端情况）
-                state.recent_bot_msg_ids = {msg_id}
+            state.record_message(user_id, text, is_bot)
+            if not is_bot:
+                state.update_topics(text)
 
-    def is_bot_message(self, group_id: str, msg_id: int) -> bool:
-        """快速判断某条消息是否是机器人发送的（基于本地缓存）"""
-        state = self.get(group_id)
-        return msg_id in state.recent_bot_msg_ids
+            # 每20条消息保存一次
+            if state._db_sync_count % 20 == 0:
+                self._save_to_file_unlocked()
 
-    def record_feedback(self, group_id: str, positive: bool = True):
-        self.get(group_id).record_feedback(positive)
-        self._save_to_file()  # 反馈后立即保存
+    def record_bot_reply(self, group_id: str, text: str):
+        self.record_message(group_id, "bot", text, is_bot=True)
 
     def get_context_summary(self, group_id: str, n: int = 5) -> str:
-        state = self.get(group_id)
         with self._lock:
+            state = self.get(group_id)
             recent = list(state.message_buffer)[-n:]
             lines = []
             for _, meta in recent:
@@ -249,7 +199,7 @@ class GroupStateManager:
                 lines.append(f"{prefix}: {meta['text'][:30]}")
             return "\n".join(lines)
 
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         with self._lock:
             return {
                 "total_groups": len(self._states),

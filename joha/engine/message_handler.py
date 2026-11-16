@@ -1,158 +1,153 @@
 """
-消息处理器 v2.0 - 处理群消息
-支持上下文感知和群组状态追踪
-集成消息队列进行智能合并
-适配 RqhBot SDK 事件模型
+消息处理器 —— 职责收窄为：
 
-工作流程：
-1. 提取消息内容（文本 + 图片）
+1. 从 GroupMessageEvent 提取文本和图片
 2. 记录群组状态
-3. 处理斜杠命令
-4. 提取消息元数据（@、回复等）
+3. 处理斜杠命令（系统命令 + 工具调度）
+4. 提取 @/回复/纯图片等元信息
 5. 加入消息队列（智能合并）
-6. 调用服务层处理
-7. 发送回复
+6. 队列结果交给 Pipeline 处理
+7. 发送回复 + 随机表情包
 """
+from __future__ import annotations
+
+import asyncio
+import os
+import random
 import re
-from typing import Optional
 
-from joha.adapter import GroupMessageEvent
-from .service import message_service
-from joha.commands import command_handler, normalize_fallback_command
+from joha.config.logger import tprint
+from joha.config.paths import PICTURES_DIR
+from joha.commands import command_handler, is_admin, normalize_fallback_command
+from joha.messaging.image_utils import extract_images_from_message
+from joha.messaging.message_queue import message_queue_manager
 from joha.runtime.runtime_context import runtime_context
-from joha.messaging.message_queue import message_queue_manager, MergedMessage
-from joha.messaging.image_utils import extract_images_from_sdk_event
-from joha.config.logger import johalog_logger, tprint
+from joha.engine.service import message_engine
+from joha.runtime.tool_registry import get_tool_registry
 from joha.decision.group_state import group_state_manager
+from joha.utils.terminal import terminal
 
 
-async def process_merged_message(merged_msg: MergedMessage, bot_api) -> Optional[str]:
-    """处理合并后的消息：调用服务层生成回复 + 发送
+def _get_random_tupi() -> str | None:
+    """从统一资源目录动态选择图片，支持运行时新增资源。"""
+    if not os.path.isdir(PICTURES_DIR):
+        return None
+    images = [
+        f for f in os.listdir(PICTURES_DIR)
+        if f.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".webp"))
+    ]
+    if not images:
+        return None
+    return os.path.join(PICTURES_DIR, random.choice(images))
 
-    供正常消息路径和过期队列后台任务共用。
+
+def _should_quote_reply(text: str, is_at_bot: bool, reply_to_bot: bool, group_id: str) -> bool:
+    """发群消息时是否使用「引用回复」。
+
+    只在这条消息本来就是冲机器人来的（@、引用、命令、句首叫名字），
+    或机器人刚说完、用户在说「继续」时才引用；其它情况正常发消息。
     """
-    # 1. 调用服务层生成回复
-    response = await message_service.process_message(
-        userid=merged_msg.user_id,
-        message=merged_msg.merged_text,
-        group_id=merged_msg.group_id,
-        is_at_bot=merged_msg.is_at_bot,
-        reply_to_bot=merged_msg.reply_to_bot,
-        is_pure_sticker_or_image=merged_msg.is_pure_sticker_or_image,
-        images=merged_msg.images,
-        merged_text=merged_msg.merged_text,
-        merged_messages=merged_msg.messages,
-        is_merged=merged_msg.count > 1,
-    )
+    from joha.decision.reply_decision import is_addressed_to_bot, is_continuation_text
 
-    # 2. 发送回复
-    if response:
-        try:
-            group_id = str(merged_msg.group_id)
-            # 检测工具返回中是否包含截图路径
-            screenshot_match = re.search(r'📁\s*(.+\.png)', response)
-
-            # 捕获发送结果以提取 message_id，用于后续 reply_to_bot 快速判定
-            if screenshot_match:
-                screenshot_path = screenshot_match.group(1).strip()
-                send_result = await bot_api.send_group_message(
-                    group_id=int(group_id),
-                    message=response,
-                    image_path=screenshot_path,
-                )
-            else:
-                send_result = await bot_api.send_group_message(group_id=int(group_id), message=response)
-
-            # 提取消息 ID 并注册到群组状态，供 reply_to_bot 本地快速判定
-            sent_msg_id = 0
-            if isinstance(send_result, dict):
-                sent_msg_id = send_result.get("message_id", 0)
-
-            # 记录机器人回复到群组状态
-            group_state_manager.record_bot_reply(group_id=group_id, text=response, msg_id=sent_msg_id)
-        except Exception as e:
-            tprint("error", f"发送消息失败: {e}")
-
-    return response
+    if is_addressed_to_bot(
+        text, is_at_bot=is_at_bot, reply_to_bot=reply_to_bot, group_id=group_id,
+    ):
+        return True
+    try:
+        if group_state_manager.get(group_id).last_msg_from_bot and is_continuation_text(text):
+            return True
+    except Exception as e:  # noqa: BLE001 - 状态缺失时按不引用处理
+        tprint("debug", f"[消息处理] 判断引用失败: {e}")
+    return False
 
 
 class MessageHandler:
     """
-    消息处理器
-    
-    工作流程：
-    1. 提取消息内容（文本 + 图片）
-    2. 记录群组状态
-    3. 处理斜杠命令
-    4. 提取消息元数据（@、回复等）
-    5. 加入消息队列（智能合并）
-    6. 调用服务层处理
-    7. 发送回复
+    消息处理器 —— 提取 → 路由 → 队列 → Pipeline → 发送
     """
 
     @staticmethod
-    async def process_group_message(event: GroupMessageEvent, bot_api):
-        """
-        处理群消息（集成消息队列）
+    async def process_group_message(event, bot_api):
+        """处理群消息"""
 
-        Args:
-            event: SDK 群消息事件
-            bot_api: BotAPI 对象
-        """
-        # 1. 提取消息内容
-        actual_message = event.message.plain_text.strip()
+        # ── 1. 提取消息内容 ──
+        actual_message = event.message.plain_text
         userid = event.user_id
         group_id = str(event.group_id)
-        
-        # 提取图片
-        image_urls = extract_images_from_sdk_event(event)
+        image_urls = await extract_images_from_message(event, bot_api)
+        terminal.debug(f"提取图片: 用户{userid} 群{group_id} 图片数={len(image_urls)}", "vl-llm")
 
-        # 既没有文字也没有图片，直接跳过
         if not actual_message and not image_urls:
             return
 
-        # 2. 记录群消息到状态追踪器（用于决策模型）
+        # ── 2. 记录群消息到状态追踪器 ──
+        terminal.group_message(group_id, "用户", userid, actual_message or "[图片]")
         group_state_manager.record_message(
-            group_id=group_id,
-            user_id=str(userid),
-            text=actual_message or "[图片]",
-            is_bot=False
+            group_id=group_id, user_id=str(userid),
+            text=actual_message or "[图片]", is_bot=False,
         )
 
-        # 3. 处理斜杠命令
+        # ── 3. 处理斜杠命令（短路，不入队列 / Pipeline）──
         fallback_command = normalize_fallback_command(actual_message)
         if fallback_command:
-            handled = await command_handler.handle_command(fallback_command, str(userid), event.group_id, bot_api)
-            if handled is not None or actual_message.startswith("/"):
+            handled = await command_handler.handle_command(
+                fallback_command, str(userid), event.group_id, bot_api,
+                reply_message_id=event.message_id,
+            )
+            if handled is not None:
+                return  # 系统命令已发送回复
+
+            # 未处理 + 归一化为 / 命令 → 工具调度
+            # 覆盖：/wordcloud，以及「词云」「群总结」等自然语言入口
+            if fallback_command.startswith("/"):
+                parts = fallback_command.split(" ", 1)
+                cmd = parts[0].lower()
+                args = parts[1].strip() if len(parts) > 1 else ""
+                tool_response = await get_tool_registry().dispatch(
+                    cmd, args, user_id=str(userid), images=image_urls or [],
+                    group_id=str(event.group_id),
+                )
+                if tool_response:
+                    await _send_tool_response(bot_api, event, tool_response)
+                    return
+                # 仅对显式 / 命令提示未知；无斜杠别名失败则静默
+                if actual_message.startswith("/") and is_admin(str(userid)):
+                    await bot_api.send_group_message(
+                        group_id=int(event.group_id),
+                        message=f"❌ 未知命令: {cmd}\n使用 /帮助 查看可用命令",
+                        reply_message_id=event.message_id,
+                    )
                 return
 
-        # 4. 提取消息元数据
-        is_at_bot = False
+        # ── 3.5 中文关键词匹配（工具别名） ──
+        if actual_message and not actual_message.startswith("/"):
+            text = actual_message.strip()
+            tool_response = await get_tool_registry().dispatch(
+                text, "", user_id=str(userid), images=image_urls or [],
+                group_id=str(event.group_id),
+            )
+            if tool_response:
+                await _send_tool_response(bot_api, event, tool_response)
+                return
+
+        # ── 4. 提取元数据 ──
+        is_at_bot = (event.at_user_ids and runtime_context.bot_uin in event.at_user_ids) or False
         reply_to_bot = False
-        is_pure_sticker_or_image = (len(image_urls) > 0 and not actual_message)
-
-        # 检查是否@机器人（从 SDK 事件解析的 at_user_ids）
-        if event.at_user_ids:
-            is_at_bot = runtime_context.bot_uin in event.at_user_ids
-
-        # 检查是否回复机器人消息
-        # 优先查本地 recent_bot_msg_ids（O(1) 集合查找，零 API 开销）；
-        # 仅当本地未命中时才回退到 get_message API
         if event.reply_message_id is not None:
-            if group_state_manager.is_bot_message(group_id, event.reply_message_id):
-                reply_to_bot = True
+            if event.reply_sender_user_id:
+                reply_to_bot = event.reply_sender_user_id == runtime_context.bot_uin
             else:
                 try:
-                    reply_data = await bot_api.get_message(event.reply_message_id)
-                    if isinstance(reply_data, dict):
-                        reply_sender = reply_data.get("sender", {}) or reply_data.get("data", {}).get("sender", {})
-                        reply_user_id = reply_sender.get("user_id", 0)
-                        if int(reply_user_id) == runtime_context.bot_uin:
-                            reply_to_bot = True
-                except Exception:
-                    pass
+                    reply_msg = await bot_api.get_message(event.reply_message_id)
+                    if isinstance(reply_msg, dict):
+                        sender_id = reply_msg.get("sender", {}).get("user_id", 0)
+                        reply_to_bot = int(sender_id) == runtime_context.bot_uin
+                except Exception as e:
+                    tprint("debug", f"[消息处理] 获取被回复消息失败，按非回复机器人处理: {e}")
 
-        # 5. 使用消息队列处理（智能合并）
+        is_pure_sticker_or_image = len(image_urls) > 0 and not actual_message
+
+        # ── 5. 加入消息队列 ──
         merged_msg = await message_queue_manager.add_message(
             user_id=str(userid),
             group_id=group_id,
@@ -162,11 +157,102 @@ class MessageHandler:
             reply_to_bot=reply_to_bot,
             is_pure_sticker_or_image=is_pure_sticker_or_image,
         )
-        
-        # 如果返回了合并消息，则处理；否则等待更多消息
-        if merged_msg:
-            await process_merged_message(merged_msg, bot_api)
+        if not merged_msg:
+            return  # 等待更多消息
+
+        # ── 6. Pipeline 处理合并消息 ──
+        try:
+            responses = await asyncio.wait_for(
+                message_engine.process_messages(
+                    userid=merged_msg.user_id,
+                    messages=merged_msg.messages,
+                    group_id=merged_msg.group_id,
+                    is_at_bot=merged_msg.is_at_bot,
+                    reply_to_bot=merged_msg.reply_to_bot,
+                    is_pure_sticker_or_image=merged_msg.is_pure_sticker_or_image,
+                    images=merged_msg.images,
+                    merged_text=merged_msg.merged_text,
+                    users=merged_msg.users,
+                    message_authors=merged_msg.message_authors,
+                ),
+                timeout=90.0,
+            )
+        except asyncio.TimeoutError:
+            tprint("warning", f"[消息处理] 超时: 群{group_id} 用户{merged_msg.user_id}")
+            return
+        except Exception as e:
+            tprint("error", f"[消息处理] 异常: {e}")
+            return
+
+        # ── 7. 并发发送回复（带 return_exceptions）──
+        # 只有「专门回这条消息」时才引用；正常插话不引用
+        quote_id = None
+        if _should_quote_reply(actual_message, is_at_bot, reply_to_bot, group_id):
+            quote_id = event.message_id
+
+        async def _send_one(response: str) -> None:
+            await bot_api.send_group_message(
+                group_id=int(event.group_id),
+                message=response,
+                reply_message_id=quote_id,
+            )
+            terminal.bot_reply(group_id, response[:100])
+            group_state_manager.record_bot_reply(group_id=group_id, text=response)
+
+            tupi_img = _get_random_tupi()
+            if tupi_img:
+                await bot_api.send_group_message(
+                    group_id=int(event.group_id), image_path=tupi_img,
+                )
+
+        if responses:
+            results = await asyncio.gather(
+                *[_send_one(r) for r in responses],
+                return_exceptions=True,
+            )
+            for i, r in enumerate(results):
+                if isinstance(r, Exception):
+                    tprint("error", f"发送第{i}条回复失败: {r}")
 
 
-# 全局处理器实例
+async def _send_tool_response(bot_api, event, tool_response: str):
+    """发送工具回复（可能含截图路径或文件）"""
+    # 文件发送标记：📎FILE:绝对路径
+    file_match = re.search(r"📎FILE:(.+)", tool_response)
+    if file_match:
+        file_path = file_match.group(1).strip()
+        # 先发送文本部分（去掉标记行）
+        text_part = tool_response.replace(file_match.group(0), "").strip()
+        if text_part:
+            await bot_api.send_group_message(
+                group_id=int(event.group_id),
+                message=text_part,
+                reply_message_id=event.message_id,
+            )
+        # 发送文件
+        from joha.adapter.transport.segment import MessageSegment
+        await bot_api.send_group_message_segments(
+            group_id=int(event.group_id),
+            segments=[MessageSegment.file(file_path)],
+            reply_message_id=event.message_id,
+        )
+        return
+
+    screenshot_match = re.search(r"📁(?:\s*文件路径:)?\s*(.+\.png)", tool_response)
+    if screenshot_match:
+        screenshot_path = screenshot_match.group(1).strip()
+        await bot_api.send_group_message(
+            group_id=int(event.group_id),
+            message=tool_response,
+            image_path=screenshot_path,
+            reply_message_id=event.message_id,
+        )
+    else:
+        await bot_api.send_group_message(
+            group_id=int(event.group_id),
+            message=tool_response,
+            reply_message_id=event.message_id,
+        )
+
+
 message_handler = MessageHandler()

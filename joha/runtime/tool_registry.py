@@ -1,528 +1,436 @@
 """
-Tool Registry 中台
-统一工具管理中台，实现工具的自动发现、注册和调用
-参考 MCP (Model Context Protocol) 设计，支持 JSON descriptor + Python 实现分离
-
-架构：
-  - JSON 描述符文件（tool.json）定义工具的接口（name, description, arguments schema）
-  - Python 实现文件（tool.py）提供 execute() 函数
-  - ToolRegistry 自动发现并绑定两者
+Tool Registry - 工具注册中心
+统一管理 joha/tools/ 目录下的所有工具
+支持自动发现、注册、调用和元信息管理
 """
-import os
+import importlib
 import json
-import importlib.util
-import traceback
-from typing import Dict, List, Optional, Callable, Any
+import os
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from joha.config.logger import tprint
+from joha.utils.terminal import terminal
 
 
-# 默认工具扫描路径（工具位于 joha/tools/ 下）
-DEFAULT_TOOLS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools")
+def _truncate(text: str, limit: int = 80) -> str:
+    text = (text or "").replace("\n", " ").strip()
+    return text if len(text) <= limit else text[:limit] + "..."
 
 
-def _load_json_descriptor(json_path: str) -> Optional[dict]:
-    """加载 JSON 工具描述符文件"""
-    try:
-        with open(json_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        tprint("warning", f"[ToolRegistry] 加载 JSON 描述符失败 {json_path}: {e}")
-        return None
+def _format_caller(user_id: str | None, group_id: str | None) -> str:
+    who = f"用户{user_id}" if user_id else "未知用户"
+    if group_id:
+        who += f" 群{group_id}"
+    return who
 
-
-def _normalize_meta_from_json(json_data: dict) -> dict:
-    """将 MCP 风格的 JSON 描述符转换为内部统一的 TOOL_META 格式
-
-    JSON 输入格式（arguments 为 JSON Schema）：
-      {
-        "name": "search",
-        "description": "...",
-        "aliases": ["s"],
-        "arguments": {
-          "type": "object",
-          "properties": {
-            "query": {"type": "string", "description": "...", "default": 5},
-            "num_results": {"type": "integer", "description": "..."}
-          },
-          "required": ["query"]
-        }
-      }
-
-    内部格式（parameters 为 dict）：
-      {
-        "name": "search",
-        "description": "...",
-        "aliases": ["s"],
-        "parameters": {
-          "query": {"type": "str", "required": True, "description": "..."},
-          "num_results": {"type": "int", "required": False, "description": "..."}
-        }
-      }
-    """
-    meta = {
-        "name": json_data.get("name", ""),
-        "description": json_data.get("description", ""),
-        "aliases": json_data.get("aliases", []),
-        "parameters": {},
-    }
-
-    arguments = json_data.get("arguments", {})
-    properties = arguments.get("properties", {})
-    required = set(arguments.get("required", []))
-
-    for pname, pinfo in properties.items():
-        js_type = pinfo.get("type", "string")
-        # 将 JSON Schema type 映射到内部 type
-        type_map = {
-            "string": "str",
-            "integer": "int",
-            "number": "float",
-            "boolean": "bool",
-            "array": "list",
-            "object": "dict",
-        }
-        meta["parameters"][pname] = {
-            "type": type_map.get(js_type, js_type),
-            "description": pinfo.get("description", ""),
-            "required": pname in required,
-        }
-        # 携带默认值
-        if "default" in pinfo:
-            meta["parameters"][pname]["default"] = pinfo["default"]
-
-    return meta
+try:
+    from joha.tools.base import Tool
+except ImportError:  # pragma: no cover - 兼容缺少统一工具模型的旧版本
+    Tool = None  # type: ignore
 
 
 class ToolRegistry:
-    """工具注册表中台
-    自动发现 tools/ 目录下的工具（支持 JSON + Python 双模式），统一注册、调度和描述生成
+    """
+    工具注册中心
+
+    功能：
+    1. 自动扫描 tools/ 目录
+    2. 注册工具及其元信息
+    3. 提供统一的调用接口
+    4. 支持命令别名和分类管理
     """
 
-    def __init__(self, tools_dir: str = ""):
-        self.tools_dir = tools_dir or DEFAULT_TOOLS_DIR
-        self._tools: Dict[str, dict] = {}   # name -> {meta, execute, file}
-        self._aliases: Dict[str, str] = {}  # alias -> name
-        self._initialized = False
+    def __init__(self, tools_dir: str = None):
+        self.tools_dir = tools_dir or self._get_default_tools_dir()
+        self._tools: dict[str, Tool] = {}
+        self._command_map: dict[str, str] = {}  # 命令 -> 工具名映射
+        self._executor = None
 
-    # ----------------------------------------------------------------
-    # 自动发现
-    # ----------------------------------------------------------------
+    def _get_executor(self):
+        """延迟创建统一执行器，避免模块导入环。"""
+        if self._executor is None:
+            from joha.tools.executor import ToolExecutor
+            self._executor = ToolExecutor(self)
+        return self._executor
 
-    def auto_discover(self) -> int:
-        """自动扫描 tools/ 目录，加载符合规范的工具
+    @staticmethod
+    def _build_tool_context(user_id=None, group_id=None, images=None):
+        from joha.runtime.tool_context import ToolContext
+        from joha.managers.admin import admin_manager
 
-        发现策略：
-          1. 扫描 tools/<name>/tool.json — 加载接口描述
-          2. 扫描 tools/<name>/tool.py   — 加载 execute() 实现
-         两者可以独立存在，同时存在时 JSON 定义接口、Python 提供实现
-        """
-        if self._initialized:
-            return len(self._tools)
+        uid = str(user_id or "")
+        try:
+            admin = bool(uid and admin_manager.is_admin(int(uid)))
+        except (TypeError, ValueError):
+            admin = False
+        return ToolContext(
+            user_id=uid,
+            group_id=str(group_id) if group_id is not None else None,
+            message_id="",
+            is_private=group_id is None,
+            is_owner=False,
+            trace_id="",
+            is_admin=admin,
+            images=list(images or []),
+        )
 
-        self._initialized = True
-        tools_dir = self.tools_dir
-        if not os.path.isdir(tools_dir):
-            tprint("warning", f"[ToolRegistry] 工具目录不存在: {tools_dir}")
-            return 0
-
-        count = 0
-
-        for subdir in sorted(os.listdir(tools_dir)):
-            subdir_path = os.path.join(tools_dir, subdir)
-            if not os.path.isdir(subdir_path) or subdir.startswith("_"):
-                continue
-
-            json_file = os.path.join(subdir_path, "tool.json")
-            py_file = os.path.join(subdir_path, "tool.py")
-
-            # 1. 加载 JSON 描述符（MCP 风格）
-            meta = None
-            if os.path.isfile(json_file):
-                json_data = _load_json_descriptor(json_file)
-                if json_data:
-                    meta = _normalize_meta_from_json(json_data)
-                    tprint("info", f"[ToolRegistry] 发现 JSON 描述符: {json_file}")
-
-            # 2. 加载 Python 实现
-            execute_fn = None
-            py_path = None
-            if os.path.isfile(py_file):
-                try:
-                    spec = importlib.util.spec_from_file_location(
-                        f"joha.tools.{subdir}.tool", py_file
-                    )
-                    if spec and spec.loader:
-                        module = importlib.util.module_from_spec(spec)
-                        spec.loader.exec_module(module)
-                        execute_fn = getattr(module, "execute", None)
-
-                        # 如果没有 JSON，从 Python 的 TOOL_META 读取
-                        if meta is None:
-                            py_meta = getattr(module, "TOOL_META", None)
-                            if py_meta:
-                                meta = py_meta
-
-                        py_path = py_file
-                except Exception as e:
-                    tprint("warning", f"[ToolRegistry] 加载 Python 实现失败 {py_file}: {e}")
-                    traceback.print_exc()
-
-            # 3. 注册（只要有 meta 或 execute_fn 之一即可）
-            if meta and execute_fn and callable(execute_fn):
-                self._register(meta, execute_fn, py_path or json_file)
-                count += 1
-                tprint("info", f"[ToolRegistry] ✅ 工具注册: {meta['name']}")
-            elif meta and not execute_fn:
-                tprint("warning", f"[ToolRegistry] ⚠️ 工具 '{meta.get('name')}' 缺少 execute() 实现")
-            elif execute_fn and not meta:
-                tprint("warning", f"[ToolRegistry] ⚠️ 工具 '{subdir}' 缺少接口描述 (tool.json 或 TOOL_META)")
-
-        tprint("info", f"[ToolRegistry] 自动发现完成，共 {count} 个工具")
-        return count
-
-    def _register(self, meta: dict, execute_fn: Callable, filepath: str):
-        """注册工具到内部字典"""
-        name = meta.get("name", "")
-        if not name:
-            return
-
-        self._tools[name] = {
-            "meta": meta,
-            "execute": execute_fn,
-            "file": filepath,
-        }
-
-        for alias in meta.get("aliases", []):
-            self._aliases[alias] = name
+    def _get_default_tools_dir(self) -> str:
+        """获取默认 tools 目录路径"""
+        return os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "tools"
+        )
 
     def register_tool(
         self,
         name: str,
-        meta: dict,
-        execute_fn: Callable,
-        filepath: str = "",
-    ) -> None:
-        """手动注册工具"""
-        self._register(meta, execute_fn, filepath)
-
-    # ----------------------------------------------------------------
-    # 工具调用 - MCP 风格
-    # ----------------------------------------------------------------
-
-    def call_tool(self, name: str, arguments: dict = None) -> Any:
-        """MCP 风格的工具调用
+        handler: Callable,
+        description: str,
+        parameters: dict[str, Any] = None,
+        category: str = "general",
+        aliases: list[str] = None,
+        enabled: bool = True,
+        policy: Any = None,
+    ):
+        """
+        注册一个工具
 
         Args:
-            name: 工具名（或别名）
-            arguments: 参数字典，如 {"query": "天气", "num_results": 3}
-
-        Returns:
-            工具执行结果
-
-        Raises:
-            KeyError: 工具未找到
-            TypeError: 参数不匹配
-            RuntimeError: 执行失败
+            name: 工具名称（唯一标识）
+            handler: 处理函数
+            description: 工具描述（给 AI 看）
+            parameters: 参数 Schema
+            category: 工具分类
+            aliases: 命令别名列表
+            enabled: 是否启用
+            policy: 可选策略对象
         """
-        raw = name.lstrip("/").strip().lower()
-        tool_name = self._aliases.get(raw) or raw
-        tool = self._tools.get(tool_name)
+        tool = Tool(
+            name=name,
+            description=description,
+            handler=handler,
+            parameters=parameters or {},
+            category=category,
+            enabled=enabled,
+            aliases=aliases or [],
+            policy=policy,
+        )
+        self._register(tool)
 
-        if not tool:
-            raise KeyError(f"工具 '{name}' 未找到")
+    def register_unified_tool(self, tool: Any):
+        """注册标准 Tool 对象。"""
+        if Tool is None or not isinstance(tool, Tool):
+            raise TypeError("register_unified_tool 需要 Tool 实例")
+        self._register(tool)
 
-        meta = tool["meta"]
-        execute_fn = tool["execute"]
-        params = meta.get("parameters", {})
-        args = arguments or {}
+    def _register(self, tool: Tool) -> None:
+        """写入工具并建立命令映射（Tool 为唯一内部存储模型）。"""
+        self._validate_tool_name(tool.name)
+        for alias in tool.aliases:
+            self._validate_tool_name(alias)
+        self._tools[tool.name] = tool
+        # 主命令 + 小写键
+        self._command_map[f"/{tool.name}"] = tool.name
+        self._command_map[f"/{tool.name}".lower()] = tool.name
+        # 中文工具名也注册不带 / 的版本
+        if re.fullmatch(r"[\u4e00-\u9fff\u3400-\u4dbf]+", tool.name):
+            self._command_map[tool.name] = tool.name
+        for alias in tool.aliases:
+            self._command_map[f"/{alias}"] = tool.name
+            self._command_map[f"/{alias}".lower()] = tool.name
+            # 中文别名也注册不带 / 的版本
+            if re.fullmatch(r"[\u4e00-\u9fff\u3400-\u4dbf]+", alias):
+                self._command_map[alias] = tool.name
+        tprint("info", f"[ToolRegistry] 已注册工具: {tool.name} (类别: {tool.category})")
 
-        try:
-            # 构造 kwargs：按参数名匹配
-            kwargs = {}
-            for pname, pinfo in params.items():
-                if pname in args:
-                    val = args[pname]
-                    # 类型转换
-                    expected_type = pinfo.get("type", "str")
-                    if expected_type == "int":
-                        val = int(val) if val is not None else 0
-                    elif expected_type == "float":
-                        val = float(val) if val is not None else 0.0
-                    kwargs[pname] = val
-                elif pinfo.get("required", False):
-                    raise TypeError(f"缺少必需参数: {pname}")
-                elif "default" in pinfo:
-                    kwargs[pname] = pinfo["default"]
+    @staticmethod
+    def _validate_tool_name(name: str) -> None:
+        # 允许英文标识符或中文关键词
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name or ""):
+            # 检查是否为纯中文/中文+字母数字
+            if not re.fullmatch(r"[\u4e00-\u9fff\u3400-\u4dbf]+[a-zA-Z0-9_-]*", name or ""):
+                raise ValueError(f"工具名和别名必须是英文标识符或中文关键词: {name!r}")
 
-            result = execute_fn(**kwargs)
-            return result
+    def unregister_tool(self, name: str):
+        """注销工具"""
+        if name not in self._tools:
+            return
+        tool = self._tools.pop(name)
+        # 清理命令映射：主命令/小写键/中文裸词 + 别名同理，与 _register 对称
+        keys = [f"/{tool.name}", f"/{tool.name}".lower(), tool.name]
+        for alias in tool.aliases:
+            keys += [f"/{alias}", f"/{alias}".lower(), alias]
+        for key in keys:
+            self._command_map.pop(key, None)
+        tprint("info", f"[ToolRegistry] 已注销工具: {name}")
 
-        except (KeyError, TypeError, RuntimeError):
-            raise
-        except Exception as e:
-            raise RuntimeError(f"工具 '{tool_name}' 执行失败: {e}")
-
-    # ----------------------------------------------------------------
-    # 工具调用 - 传统风格（字符串参数）
-    # ----------------------------------------------------------------
-
-    def dispatch(self, cmd: str, args: str = "") -> Optional[str]:
-        """传统风格的工具调度（字符串参数解析）
-
-        Args:
-            cmd: 命令名（如 'search'）或别名（如 's'）
-            args: 参数字符串
-
-        Returns:
-            工具执行结果，或 None 表示未找到工具
-        """
-        raw = cmd.lstrip("/").strip().lower()
-        tool_name = self._aliases.get(raw) or raw
-        tool = self._tools.get(tool_name)
-
-        if not tool:
-            return None
-
-        meta = tool["meta"]
-        execute_fn = tool["execute"]
-        params = meta.get("parameters", {})
-
-        try:
-            if not params:
-                result = execute_fn()
-            elif len(params) == 1:
-                # 单参数工具：整个字符串作为第一个参数
-                first_param = next(iter(params.keys()))
-                result = execute_fn(**{first_param: args.strip()})
-            else:
-                # 多参数工具：智能解析
-                kwargs = {}
-                arg_parts = args.strip().split(None, len(params) - 1)
-                
-                # 获取参数列表
-                param_list = list(params.items())
-                
-                # 如果参数数量少于参数定义数量，说明最后一个参数包含空格
-                if len(arg_parts) < len(param_list):
-                    # 前面的参数按空格分割
-                    for i in range(len(arg_parts) - 1):
-                        pname, pinfo = param_list[i]
-                        val = arg_parts[i]
-                        if pinfo.get("type") == "int":
-                            try:
-                                val = int(val)
-                            except ValueError:
-                                val = pinfo.get("default", "")
-                        kwargs[pname] = val
-                    
-                    # 最后一个参数包含剩余的所有内容
-                    if len(arg_parts) > 0:
-                        last_pname, last_pinfo = param_list[len(arg_parts) - 1]
-                        # 从原始 args 中提取最后一个参数的完整内容
-                        remaining_start = args.strip()
-                        for i in range(len(arg_parts) - 1):
-                            remaining_start = remaining_start[len(arg_parts[i]):].lstrip()
-                        kwargs[last_pname] = remaining_start
-                else:
-                    # 参数数量匹配，按正常方式处理
-                    for i, (pname, pinfo) in enumerate(param_list):
-                        if i < len(arg_parts):
-                            val = arg_parts[i]
-                            if pinfo.get("type") == "int":
-                                try:
-                                    val = int(val)
-                                except ValueError:
-                                    val = pinfo.get("default", "")
-                            kwargs[pname] = val
-                        elif pinfo.get("required", False):
-                            kwargs[pname] = ""
-                        elif "default" in pinfo:
-                            kwargs[pname] = pinfo["default"]
-                
-                result = execute_fn(**kwargs)
-
-            return str(result) if result is not None else ""
-
-        except Exception as e:
-            tprint("error", f"[ToolRegistry] 工具 '{tool_name}' 执行失败: {e}")
-            return f"工具执行失败: {str(e)}"
-
-    # ----------------------------------------------------------------
-    # 查询
-    # ----------------------------------------------------------------
-
-    def get_tool(self, name: str) -> Optional[dict]:
-        """获取工具信息"""
+    def get_tool(self, name: str) -> Tool | None:
+        """获取工具元信息"""
         return self._tools.get(name)
 
-    def has_tool(self, name_or_alias: str) -> bool:
-        """检查工具是否存在"""
-        raw = name_or_alias.lstrip("/").strip().lower()
-        return raw in self._tools or raw in self._aliases
+    def get_all_tools(self) -> dict[str, Tool]:
+        """获取配置允许且已启用的工具。"""
+        from joha.config.config_manager import config
+        enabled = config.get_tool_config("enabled_tools", None)
+        disabled_categories = set(config.get_tool_config("disabled_categories", []))
+        return {
+            name: meta for name, meta in self._tools.items()
+            if meta.enabled
+            and meta.category not in disabled_categories
+            and (enabled is None or name in enabled)
+        }
 
-    def get_tool_names(self) -> List[str]:
-        """获取所有已注册工具名"""
+    def get_tool_names(self) -> list[str]:
+        """获取所有工具名称列表"""
         return list(self._tools.keys())
 
+    async def dispatch(
+        self,
+        command: str,
+        args: str = "",
+        user_id: str = None,
+        images: list = None,
+        group_id: str = None,
+    ) -> str | None:
+        """
+        调度工具调用。
+        同步工具会在线程池执行，避免阻塞事件循环。
+        """
+        cmd = command.lower().strip()
+        tool_name = self._command_map.get(cmd)
+        if not tool_name:
+            # 中文命令不受 lower 影响，再试一次原样键（兼容大小写混用）
+            tool_name = self._command_map.get(command.strip())
+
+        if not tool_name:
+            return None
+
+        meta = self._tools.get(tool_name)
+        if not meta or not meta.enabled:
+            return None
+        from joha.config.config_manager import config
+        if meta.category in set(config.get_tool_config("disabled_categories", [])):
+            return None
+
+        terminal.tool_call(
+            tool_name,
+            f"[命令] {_format_caller(user_id, group_id)} | {command} {_truncate(args)}".rstrip(),
+        )
+        try:
+            from joha.tools.executor import ExecuteContext
+            tool_context = self._build_tool_context(user_id, group_id, images)
+            result = await self._get_executor().execute(ExecuteContext(
+                tool_name=tool_name,
+                arguments={},
+                tool_context=tool_context,
+                command_arg=args,
+            ))
+            terminal.tool_result(tool_name, success=result.ok, result_preview=result.content)
+            return result.content
+        except Exception as e:
+            terminal.tool_result(tool_name, success=False)
+            tprint("error", f"[ToolRegistry] 工具 {tool_name} 执行失败: {e}")
+            return f"❌ 工具执行失败: {str(e)}"
+
+    async def dispatch_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        user_id: str = None,
+        images: list = None,
+        group_id: str = None,
+    ) -> str:
+        """
+        按名称执行工具（支持 dict 参数）。
+        供 LLM function calling 使用。
+        """
+        meta = self._tools.get(name)
+        if not meta or not meta.enabled:
+            return f"工具不可用: {name}"
+        from joha.config.config_manager import config
+        if meta.category in set(config.get_tool_config("disabled_categories", [])):
+            return f"工具不可用: {name}"
+
+        terminal.tool_call(
+            name,
+            f"[模型] {_format_caller(user_id, group_id)} | {_truncate(json.dumps(arguments, ensure_ascii=False))}",
+        )
+        try:
+            from joha.tools.executor import ExecuteContext
+            tool_context = self._build_tool_context(user_id, group_id, images)
+            result = await self._get_executor().execute(ExecuteContext(
+                tool_name=name,
+                arguments=arguments,
+                tool_context=tool_context,
+            ))
+            terminal.tool_result(name, success=result.ok, result_preview=result.content)
+            return result.content
+        except Exception as e:
+            terminal.tool_result(name, success=False)
+            tprint("error", f"[ToolRegistry] 工具 {name} 执行失败: {e}")
+            return f"❌ 工具执行失败: {str(e)}"
+
+    def auto_discover(self):
+        """
+        自动扫描 tools/ 目录并注册工具
+
+        约定：
+        - 每个工具在 tools/<tool_name>/ 子目录中
+        - 子目录下需有 tool.py 模块
+        - 支持 TOOLS 列表（多工具）或 TOOL_META + execute()（单工具）
+        - 也兼容顶层 *_tool.py 文件（旧格式，逐步迁移）
+        """
+        tools_path = Path(self.tools_dir)
+        if not tools_path.exists():
+            tprint("warning", f"[ToolRegistry] tools 目录不存在: {self.tools_dir}")
+            return
+
+        # 1. 扫描子目录：tools/<name>/tool.py（新格式）
+        for subdir in sorted(tools_path.iterdir()):
+            if not subdir.is_dir() or subdir.name.startswith("_"):
+                continue
+            tool_file = subdir / "tool.py"
+            if not tool_file.exists():
+                continue
+            try:
+                module_name = f"joha.tools.{subdir.name}.tool"
+                self._load_tool_from_module(module_name, subdir.name)
+            except Exception as e:
+                tprint("error", f"[ToolRegistry] 加载工具 {subdir.name} 失败: {e}")
+
+        # 2. 兼容：扫描顶层 *_tool.py 文件（旧格式）
+        for py_file in tools_path.glob("*_tool.py"):
+            if py_file.name.startswith("_"):
+                continue
+            try:
+                module_name = f"joha.tools.{py_file.stem}"
+                self._load_tool_from_module(module_name, py_file.stem)
+            except Exception as e:
+                tprint("error", f"[ToolRegistry] 加载工具 {py_file.name} 失败: {e}")
+
+    def _register_from_meta(self, tool_meta: dict[str, Any], handler: Callable, fallback_name: str):
+        """根据 meta + handler 注册单个工具"""
+        if not callable(handler):
+            tprint("warning", f"[ToolRegistry] {fallback_name} handler 不可调用，跳过")
+            return
+        self.register_tool(
+            name=tool_meta.get("name", fallback_name),
+            handler=handler,
+            description=tool_meta.get("description", ""),
+            parameters=tool_meta.get("parameters", {}),
+            category=tool_meta.get("category", "general"),
+            aliases=tool_meta.get("aliases", []),
+            enabled=tool_meta.get("enabled", True),
+        )
+
+    def _load_tool_from_module(self, module_name: str, fallback_name: str):
+        """从模块加载并注册工具（支持标准 Tool 与旧格式）。"""
+        module = importlib.import_module(module_name)
+        registered = set()
+
+        def register_unified(candidate: Any):
+            if candidate is None or not all(hasattr(candidate, attr) for attr in (
+                "name", "description", "parameters", "handler", "policy",
+                "category", "aliases", "enabled",
+            )) or candidate.name in registered:
+                return
+            self.register_unified_tool(candidate)
+            registered.add(candidate.name)
+
+        # 标准导出优先：tool、任意 *_tool、TOOLS 中的 Tool。
+        register_unified(getattr(module, "tool", None))
+        for attr_name, candidate in vars(module).items():
+            if attr_name.endswith("_tool"):
+                register_unified(candidate)
+
+        tools_list = getattr(module, "TOOLS", None)
+        if isinstance(tools_list, (list, tuple)):
+            for i, item in enumerate(tools_list):
+                if not isinstance(item, dict):
+                    register_unified(item)
+                    continue
+                meta = item.get("meta") or item.get("TOOL_META") or {}
+                name = meta.get("name") or f"{fallback_name}_{i}"
+                if name in registered:
+                    continue
+                handler = item.get("execute") or item.get("handler")
+                self._register_from_meta(meta, handler, name)
+                registered.add(name)
+
+        # 最后兼容 TOOL_META + execute；同名标准工具不重复注册。
+        tool_meta = getattr(module, "TOOL_META", None)
+        handler = getattr(module, "execute", None)
+        if isinstance(tool_meta, dict) and callable(handler):
+            name = tool_meta.get("name", fallback_name)
+            if name not in registered:
+                self._register_from_meta(tool_meta, handler, fallback_name)
+            return
+
+        if not registered:
+            tprint("debug", f"[ToolRegistry] {module_name} 没有可注册工具，跳过")
+
     def get_tool_descriptions(self) -> str:
-        """生成工具描述文本（用于注入 system prompt）"""
-        if not self._tools:
-            return ""
+        """
+        生成工具描述文本（用于注入到 system prompt）
 
-        lines = ["\n【可用工具】你可以直接调用以下工具（无需用户许可）："]
-        for name, tool in sorted(self._tools.items()):
-            meta = tool["meta"]
-            desc = meta.get("description", "")
-            aliases = meta.get("aliases", [])
-            params = meta.get("parameters", {})
-            examples = meta.get("examples", [])
+        Returns:
+            格式化的工具描述字符串
+        """
+        lines = ["🔧 可用工具：", "━━━━━━━━━━━━━━"]
 
-            param_desc = " ".join(
-                f"[{pname}]" if params[pname].get("required") else f"({pname})"
-                for pname in params
-            )
+        for name, meta in self._tools.items():
+            if not meta.enabled:
+                continue
 
-            alias_str = f" (别名: {'/'.join(aliases)})" if aliases else ""
-            lines.append(f"  {name} {param_desc}{alias_str}")
-            lines.append(f"    用途: {desc}")
+            # 构建参数说明，兼容标准 JSON Schema 与旧参数字典。
+            params_str = ""
+            if meta.parameters:
+                schema = meta.parameters
+                properties = schema.get("properties") if schema.get("type") == "object" else schema
+                required_names = set(schema.get("required", [])) if properties is not schema else set()
+                param_parts = []
+                for param_name, param_info in properties.items():
+                    if not isinstance(param_info, dict):
+                        continue
+                    is_required = param_name in required_names or param_info.get("required", False)
+                    required = "必填" if is_required else "可选"
+                    param_type = param_info.get("type", "str")
+                    default = f", 默认={param_info.get('default')}" if "default" in param_info else ""
+                    param_parts.append(f"{param_name}({param_type}, {required}{default})")
+                if param_parts:
+                    params_str = f"({', '.join(param_parts)})"
 
-            if examples:
-                ex = examples[0]
-                lines.append(f"    示例: {ex}")
+            # 添加主命令和别名
+            commands = [f"/{name}"] + [f"/{alias}" for alias in meta.aliases]
+            cmd_str = ", ".join(commands)
 
-        lines.append("需要实时信息或网页内容时请直接调用工具，不要仅凭记忆回答。")
+            lines.append(f"- {cmd_str} {params_str}: {meta.description}")
+
+        lines.append("━━━━━━━━━━━━━━")
         return "\n".join(lines)
 
-    def get_help_text(self) -> str:
-        """生成帮助文本"""
-        if not self._tools:
-            return "暂无可用工具"
 
-        lines = ["可用工具："]
-        for name, tool in sorted(self._tools.items()):
-            meta = tool["meta"]
-            desc = meta.get("description", "")
-            aliases = meta.get("aliases", [])
-            params = meta.get("parameters", {})
-
-            param_str = " ".join(
-                f"<{pname}>" if params[pname].get("required") else f"[{pname}]"
-                for pname in params
-            )
-
-            alias_str = f" (别名: {'/'.join(aliases)})" if aliases else ""
-            lines.append(f"  /{name} {param_str}{alias_str}")
-            lines.append(f"    {desc}")
-
-        return "\n".join(lines)
-
-    # ----------------------------------------------------------------
-    # MCP 兼容：输出所有工具的 JSON Schema 列表
-    # ----------------------------------------------------------------
-
-    def list_tools(self) -> List[dict]:
-        """以 MCP tools 列表格式输出所有注册的工具
-
-        返回格式：
-          [
-            {
-              "name": "search",
-              "description": "...",
-              "arguments": {
-                "type": "object",
-                "properties": {...},
-                "required": [...]
-              }
-            },
-            ...
-          ]
-        """
-        tools = []
-        for name, tool in sorted(self._tools.items()):
-            meta = tool["meta"]
-            params = meta.get("parameters", {})
-
-            properties = {}
-            required = []
-            for pname, pinfo in params.items():
-                # 内部 type -> JSON Schema type
-                type_map = {
-                    "str": "string",
-                    "int": "integer",
-                    "float": "number",
-                    "bool": "boolean",
-                    "list": "array",
-                    "dict": "object",
-                }
-                prop = {
-                    "type": type_map.get(pinfo.get("type", "str"), "string"),
-                    "description": pinfo.get("description", ""),
-                }
-                if "default" in pinfo:
-                    prop["default"] = pinfo["default"]
-                properties[pname] = prop
-                if pinfo.get("required", False):
-                    required.append(pname)
-
-            tools.append({
-                "name": name,
-                "description": meta.get("description", ""),
-                "arguments": {
-                    "type": "object",
-                    "properties": properties,
-                    "required": required,
-                },
-            })
-
-        return tools
-
-    # ----------------------------------------------------------------
-    # OpenAI function-calling 兼容：输出 LLM 函数调用 schema
-    # ----------------------------------------------------------------
-
-    def list_tools_openai(self) -> List[dict]:
-        """以 OpenAI function-calling 格式输出所有已注册工具
-
-        与 `list_tools()` 的区别：此处把 MCP 风格 (`arguments`) 转换为
-        OpenAI 要求的 `parameters` 结构，并包裹为
-        `{"type": "function", "function": {...}}`，可直接传给
-        `OpenAICompatibleClient.register_tool()`。
-
-        工具名统一使用注册表中的规范名（如 search / webpage），
-        别名（s / wp / web_search / fetch）仅供斜杠命令，不暴露给 LLM。
-        """
-        tools = []
-        for entry in self.list_tools():
-            arguments = entry.get("arguments", {})
-            properties = arguments.get("properties", {})
-            required = arguments.get("required", [])
-            tools.append({
-                "type": "function",
-                "function": {
-                    "name": entry["name"],
-                    "description": entry.get("description", ""),
-                    "parameters": {
-                        "type": "object",
-                        "properties": properties,
-                        "required": required,
-                    },
-                },
-            })
-        return tools
+def _normalize_result(result: Any) -> str:
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result
+    try:
+        from joha.tools.base import ToolResult
+        if isinstance(result, ToolResult):
+            return result.content
+    except Exception:  # pragma: no cover
+        pass
+    return str(result)
 
 
 # 全局单例
-_registry_instance = None
+tool_registry = ToolRegistry()
 
 
-def get_tool_registry(tools_dir: str = "") -> ToolRegistry:
-    """获取 ToolRegistry 全局实例（单例）"""
-    global _registry_instance
-    if _registry_instance is None:
-        _registry_instance = ToolRegistry(tools_dir)
-    return _registry_instance
-
-
-# 全局工具注册表中台实例
-tool_registry = get_tool_registry()
+def get_tool_registry() -> ToolRegistry:
+    """获取工具注册中心实例"""
+    return tool_registry
