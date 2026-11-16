@@ -1,10 +1,6 @@
-# Joha 依赖包
-# 使用方法：pip install -r requirements.txt
-
-# 核心依赖
-websockets>=12.0
-openai>=1.0.0
-pyyaml>=6.0
-
-# 可选依赖
-watchdog>=3.0.0       # 开发热重载
+# Joha 依赖入口
+# 唯一权威来源：pyproject.toml 的 [project] dependencies / [project.optional-dependencies]
+#
+# 安装运行时依赖：  pip install -e .
+# 安装含开发依赖：  pip install -e ".[dev]"
+-e .

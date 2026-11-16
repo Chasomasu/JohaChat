@@ -22,12 +22,10 @@ APP_CONFIG_FILE = ROOT_DIR / "joha" / "config" / "config.json"
 RUN_FILE = ROOT_DIR / "run.py"
 
 REQUIRED_DIRS = [
-    ROOT_DIR / "johadata",
-    ROOT_DIR / "johadata" / "history",
-    ROOT_DIR / "johadata" / "styles",
-    ROOT_DIR / "johadata" / "johalog",
-    ROOT_DIR / "johadata" / "conversations",
-    ROOT_DIR / "johadata" / "memory",
+    ROOT_DIR / "data",
+    ROOT_DIR / "data" / "system",
+    ROOT_DIR / "data" / "logs",
+    ROOT_DIR / "data" / "output",
     ROOT_DIR / "joha" / "config" / "personas",
 ]
 
@@ -107,10 +105,10 @@ def load_json(path: Path, report: SetupReport) -> dict:
 
 def check_python(report: SetupReport) -> None:
     version = sys.version_info
-    if version >= (3, 10):
+    if version >= (3, 11):
         report.add_ok(f"Python 版本：{version.major}.{version.minor}.{version.micro}")
     else:
-        report.add_err(f"Python 版本过低：{version.major}.{version.minor}.{version.micro}，需要 Python 3.10+")
+        report.add_err(f"Python 版本过低：{version.major}.{version.minor}.{version.micro}，需要 Python 3.11+")
 
 
 def check_files(report: SetupReport) -> None:
@@ -183,9 +181,32 @@ def check_adapter_config(report: SetupReport) -> None:
         report.add_err(f"{backend} 配置必须是对象")
         return
 
-    bot_uin = section.get("bot_uin") or cfg.get("bt_uin") or cfg.get("bot_uin")
-    ws_url = section.get("ws_url")
-    access_token = section.get("access_token")
+    # 多实例：优先取 active_instance 对应分节的值，未配置时回退到后端分节
+    instances = section.get("instances") or {}
+    active_name = section.get("active_instance")
+    if isinstance(instances, dict) and instances:
+        if not active_name:
+            active_name = next(iter(instances))
+        instance = instances.get(active_name)
+        if not isinstance(instance, dict):
+            report.add_err(f"{backend}.instances 中找不到 active_instance={active_name}")
+            return
+        report.add_ok(f"当前实例：{active_name}（{instance.get('label') or '未命名'}）")
+        bot_uin = (
+            instance.get("bt_uin")
+            or section.get("bt_uin")
+            or cfg.get("bt_uin")
+        )
+        ws_url = instance.get("ws_uri") or instance.get("ws_url") or section.get("ws_uri")
+        access_token = (
+            instance.get("ws_token")
+            or instance.get("access_token")
+            or section.get("ws_token")
+        )
+    else:
+        bot_uin = section.get("bt_uin") or section.get("bot_uin") or cfg.get("bt_uin")
+        ws_url = section.get("ws_uri") or section.get("ws_url")
+        access_token = section.get("ws_token") or section.get("access_token")
     webui_uri = section.get("webui_uri")
 
     if bot_uin:
@@ -200,16 +221,16 @@ def check_adapter_config(report: SetupReport) -> None:
             check_ws_port(report, display, parsed.hostname, parsed.port)
         else:
             report.add_err(
-                f"{backend}.ws_url 格式不正确，示例：{BACKEND_DEFAULT_WS_URL[backend]}"
+                f"{backend}.ws_uri 格式不正确，示例：{BACKEND_DEFAULT_WS_URL[backend]}"
             )
     else:
-        report.add_err(f"未配置 {backend}.ws_url")
+        report.add_err(f"未配置 {backend}.ws_uri")
 
     if access_token:
         report.add_ok(f"{display} WebSocket Token：{mask_secret(access_token)}")
     else:
         report.add_warn(
-            f"{backend}.access_token 为空；如果 {display} 配置了 token，机器人会连接失败"
+            f"{backend}.ws_token 为空；如果 {display} 配置了 token，机器人会连接失败"
         )
 
     if webui_uri:
@@ -233,15 +254,15 @@ def check_llm_config(report: SetupReport) -> None:
     if not cfg:
         return
 
-    llm = cfg.get("llm", {})
+    llm = cfg.get("chat-llm", cfg.get("llm", {}))
     if not isinstance(llm, dict):
-        report.add_err("llm 配置必须是对象")
+        report.add_err("chat-llm 配置必须是对象")
         return
 
     providers = llm.get("providers", [])
     active_name = llm.get("active_provider", "")
     if not isinstance(providers, list) or not providers:
-        report.add_err("llm.providers 未配置")
+        report.add_err("chat-llm.providers 未配置")
         return
 
     enabled = [p for p in providers if isinstance(p, dict) and not p.get("disabled", False)]
@@ -267,16 +288,19 @@ def check_llm_config(report: SetupReport) -> None:
 
     report.add_ok(f"可用 LLM Provider：{', '.join(str(name) for name in names if name)}")
 
-    # 检查是否有视觉模型 provider（role 含 vision 或 model 名含 vl/vision）
-    vision_providers = [
-        p for p in enabled
-        if p.get("role") in ("vision", "vl")
-        or any(kw in (p.get("model") or "").lower() for kw in ("vl", "vision"))
-    ]
-    if vision_providers:
-        report.add_ok(f"视觉模型：{vision_providers[0].get('model')}")
+    # 视觉模型：独立 vl-llm 分节（兼容写在 chat-llm 中的 role=vision provider）
+    vl_section = cfg.get("vl-llm", {})
+    vl_providers = vl_section.get("providers", []) if isinstance(vl_section, dict) else []
+    if not vl_providers:
+        vl_providers = [
+            p for p in enabled
+            if p.get("role") in ("vision", "vl")
+            or any(kw in (p.get("model") or "").lower() for kw in ("vl", "vision"))
+        ]
+    if vl_providers:
+        report.add_ok(f"视觉模型：{vl_providers[0].get('model')}")
     else:
-        report.add_warn("未配置视觉模型 provider；图片理解能力可能不可用（可在 llm.providers 中添加 role='vision' 的 provider）")
+        report.add_warn("未配置视觉模型 provider；图片理解能力可能不可用（可在 vl-llm.providers 中配置）")
 
 
 def print_report(report: SetupReport) -> None:
@@ -298,10 +322,10 @@ def print_report(report: SetupReport) -> None:
 def print_steps() -> None:
     print("\n=== Step by Step 操作 ===")
     steps = [
-        "1. 安装 Python 3.10 或更高版本，并确认命令行可执行 python。",
+        "1. 安装 Python 3.11 或更高版本，并确认命令行可执行 python。",
         "2. 在项目根目录执行：python -m pip install -r requirements.txt",
         "3. 如需网页截图功能，执行：python -m playwright install chromium",
-        "4. 编辑 joha/adapter/connection.yaml：设置顶层 adapter（napcat 或 snowluma），并在对应段填写 bot_uin、ws_url、access_token，确认端口与后端一致。",
+        "4. 编辑 joha/adapter/connection.yaml：设置顶层 adapter（napcat 或 snowluma），并在对应段填写 bt_uin、ws_uri、ws_token；多实例时在 instances 下配置并指定 active_instance。",
         "5. 编辑 joha/config/config.json：设置 chat-llm.active_provider，并确保对应 provider 的 api_key、base_url、model 完整。",
         "6. 启动 NapCat 或 SnowLuma，并确保其 OneBot WebSocket 服务已开启。",
         "7. 回到项目根目录执行：python setup.py --check，确认没有 [ERR]。",
@@ -326,7 +350,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Joha 项目配置检查与启动步骤助手")
     parser.add_argument("--check", action="store_true", help="检查当前配置")
     parser.add_argument("--steps", action="store_true", help="显示 step by step 操作步骤")
-    parser.add_argument("--fix", action="store_true", help="创建缺失的基础 johadata 目录")
+    parser.add_argument("--fix", action="store_true", help="创建缺失的基础 data 目录")
     args = parser.parse_args()
 
     do_check = args.check or not args.steps
