@@ -211,9 +211,9 @@ result = engine.process(
 
 | 方法 | 参数 | 返回 | 说明 |
 |------|------|------|------|
-| `process(text, user_id, group_id="", is_at_bot=False, reply_to_bot=False, is_pure_media=False, is_private=False, group_mode="passive", force_reply=False, **kwargs)` | 消息与上下文 | `EngineResult` | 完整决策流水线 |
-| `get_stats()` | — | dict | 引擎统计（调用/回复/跳过次数） |
-| `refresh()` | — | None | 刷新子模块状态 |
+| `process(text, user_id, group_id="", is_at_bot=False, reply_to_bot=False, is_pure_media=False, is_private=False, group_mode="passive", force_reply=False, **kwargs)` | 消息与上下文 | `EngineResult` | 完整决策流水线（对外仅暴露此入口） |
+
+> 引擎内部维护调用/回复/跳过统计；面向外部的运行统计请使用 `joha.engine.service.message_service.get_stats()`。
 
 ### EngineResult 主要字段
 
@@ -221,13 +221,8 @@ result = engine.process(
 |------|------|------|
 | `should_reply` | bool | 是否回复 |
 | `probability` | float | 回复概率 [0, 1] |
-| `threshold` | float | 使用的阈值 |
 | `intent` | str | 识别到的意图 |
 | `intent_confidence` | float | 意图置信度 |
-| `action_level` | str | 动作分级 |
-| `reply_text` | str | 直接回复文本（如有） |
-| `tool_action` | dict/None | 工具调用动作 |
-| `tool_response` | str/None | 工具调用结果 |
 
 ---
 
@@ -272,32 +267,30 @@ reply_cfg.reload()
 
 ---
 
-## 8. ChatEngine
+## 8. Generator
 
-路径: `joha.ai.bot.ChatEngine`
+路径: `joha.ai.generator.Generator`（单例 `generator`）
 
-通用 AI 聊天引擎（支持工具调用 search_web / fetch_webpage）。
+核心回复生成器：将 MessageBuilder 组装好的上下文交给 LLM 生成回复，支持运行时手动切换 Provider 与工具调用（工具经 `joha.runtime.tool_registry` 注册到客户端）。
 
 ```python
-from joha.ai.bot import ChatEngine
+from joha.ai.generator import generator
 
-engine = ChatEngine()
-response = engine.chat("你好")
+response = await generator.chat(messages, temperature=0.7, max_tokens=1024)
+ok = generator.switch_provider("deepseek")
+print(generator.current_model)
 ```
 
-### 方法
+### 方法与属性
 
-| 方法 | 参数 | 返回 | 说明 |
+| 成员 | 参数 | 返回 | 说明 |
 |------|------|------|------|
-| `chat(user_input, stream=False, temperature=0.7)` | str, bool, float | str | 发送消息并获取回复（失败自动切换其他 Provider 重试） |
-| `set_system_prompt(prompt)` | str | None | 设置系统提示词 |
-| `clear_history()` | — | None | 清除对话历史（保留系统提示词） |
+| `chat(messages, temperature=0.6, max_tokens=1024)` | list, float, int | `Optional[str]`（协程） | 异步生成回复（结果带 TTL 缓存，调用失败按指数退避重试） |
+| `chat_sync(messages, temperature=0.6, max_tokens=1024, enable_tools=None)` | list, float, int, bool | `Optional[str]` | 同步版本 |
+| `switch_provider(name)` | str | bool | 切换 Provider 并重建客户端（对应 `config.json` 的 `llm.providers`） |
+| `current_model` | — | str | 当前模型名（属性） |
 
-### 获取实例
-
-| 函数 | 说明 |
-|------|------|
-| `get_chat_engine()` | 获取全局聊天引擎实例（延迟初始化） |
+> Provider 切换为手动执行；同一 Provider 内调用失败会重试，但**不会**自动切换到其他 Provider。
 
 ---
 

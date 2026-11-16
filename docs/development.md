@@ -72,7 +72,7 @@ JohaChat/
 
 以添加 `/天气 <城市>` 命令为例：
 
-编辑 `joha/core/commands.py`：
+编辑 `joha/commands/commands.py`：
 
 ```python
 async def handle_weather(cmd_args: str, event, api) -> str:
@@ -92,7 +92,7 @@ elif cmd == "/天气" and len(parts) >= 2:
     response = await handle_weather(parts[1], msg_group_id, bot_api)
 ```
 
-添加自然语言别名（可选），编辑 `joha/core/commands.py` 的 `FALLBACK_COMMAND_ALIASES`：
+添加自然语言别名（可选），编辑 `joha/commands/commands.py` 的 `FALLBACK_COMMAND_ALIASES`：
 
 ```python
 FALLBACK_COMMAND_ALIASES = {
@@ -143,9 +143,11 @@ FALLBACK_COMMAND_ALIASES = {
        "aliases": ["天气", "w"],
    }
 
-   async def execute(city: str) -> str:
+   def execute(city: str) -> str:
        return f"{city}今天晴，25°C"
    ```
+
+   > 注意：`execute()` 为**同步函数**，ToolRegistry 的 `call_tool()` 直接同步调用、不 await。
 4. 可选：创建 `core.py` 放真实实现，`tool.py` 调用它
 5. 重启 Bot，ToolRegistry 自动发现
 6. 用户直接发 `/weather 北京` 或 `/天气 北京` 即可使用

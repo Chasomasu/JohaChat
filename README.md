@@ -4,9 +4,9 @@
 
 <div align="center">
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Version](https://img.shields.io/badge/Version-3.7.0-green.svg)
+![Version](https://img.shields.io/badge/Version-4.5.0-green.svg)
 
 [功能特性](#-功能特性) • [快速开始](#-快速开始) • [文档导航](#-文档导航) • [更新日志](CHANGELOG.md)
 
@@ -42,7 +42,7 @@
 
 ## 🚀 快速开始
 
-**环境要求**：Python >= 3.10，运行中的 [NapCatQQ](https://github.com/NapNeko/NapCatQQ)（OneBot 协议消息平台，默认 WebSocket 端口 3002）。
+**环境要求**：Python >= 3.11，运行中的 OneBot 11 消息平台：[NapCatQQ](https://github.com/NapNeko/NapCatQQ)（默认 WebSocket 端口 3002）或 SnowLuma（默认端口 3001），通过 `joha/adapter/connection.yaml` 顶层 `adapter` 字段选择。
 
 ```bash
 # 1. 克隆项目并安装依赖
@@ -62,7 +62,7 @@ cp joha/config/config.example.json joha/config/config.json
 python run.py
 ```
 
-> 如果 `run.py` 中的 `bot_uin` 与当前 NapCat 登录账号不一致，程序会直接停止连接，避免接错机器人账号。
+> `connection.yaml` 中 `adapter` 对应段的 `bot_uin` 需与机器人 QQ 号一致。程序启动时**不会**校验平台登录账号，请自行确认，避免接错机器人账号。
 >
 > 详细部署步骤（虚拟环境、后台运行、systemd 守护、备份升级）见 [docs/deployment.md](docs/deployment.md)。
 

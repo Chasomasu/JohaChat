@@ -7,7 +7,7 @@
 | 项目 | 最低要求 | 推荐配置 |
 |------|----------|----------|
 | 操作系统 | Windows / Linux / macOS | Linux (Ubuntu 20.04+) |
-| Python | >= 3.10 | >= 3.11 |
+| Python | >= 3.11 | >= 3.12 |
 | 内存 | 1 GB | 2 GB+ |
 | 磁盘 | 500 MB | 2 GB+ |
 | 网络 | 需访问 LLM API 端点 | 稳定的公网连接 |
@@ -15,7 +15,7 @@
 ### 1.2 前置软件
 
 - **NapCatQQ**: 需在机器上运行 NapCatQQ 实例，并开启 WebSocket 正向连接
-- **Python**: 确保 `python3 --version` >= 3.10
+- **Python**: 确保 `python3 --version` >= 3.11
 - **pip**: 用于安装依赖包
 
 ---
@@ -295,8 +295,8 @@ diff joha/config/config.example.json joha/config/config.json
 
 ## 9. 安全建议
 
-1. **不要提交密钥**: 确保 `config.json` 和 `connection.yaml` 在 `.gitignore` 中
-2. **使用环境变量**: 适配层敏感信息可通过 `.env` 或环境变量覆盖（`NAPCAT_WS_URL` 等）
+1. **不要提交密钥**: 确保 `config.json` 在 `.gitignore` 中；`connection.yaml` 被仓库跟踪，其中的 `access_token` 等敏感字段请保持为空或占位值
+2. **配置均来自文件**: 当前不支持通过环境变量或 `.env` 覆盖配置（历史版本已移除），敏感信息只能写在配置文件中，请控制文件读取权限
 3. **限制管理员**: 管理员 QQ 号应控制在最小范围
 4. **定期更换密钥**: LLM API Key 定期更换
 5. **日志清理**: 定期清理 `johadata/johalog/` 中的旧日志文件

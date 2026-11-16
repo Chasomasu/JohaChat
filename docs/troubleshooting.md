@@ -185,7 +185,7 @@ netstat -an | findstr 3002    # Windows
 | 防火墙阻止 | 放行对应端口或使用 127.0.0.1 |
 | YAML 解析错误 | 检查 `joha/adapter/connection.yaml` 格式 |
 | `access_token` 不匹配 | 留空或填写正确 Token |
-| `bot_uin` 与 NapCat 登录账号不一致 | 修改 `run.py` 或 connection.yaml 中 `adapter` 对应段的 `bot_uin` |
+| `bot_uin` 配置错误 | 修改 `connection.yaml` 中 `adapter` 对应段的 `bot_uin`（启动时不会校验登录账号，需自行确保与机器人账号一致） |
 
 ### 4.2 连接频繁断开
 
@@ -195,7 +195,7 @@ netstat -an | findstr 3002    # Windows
 - WebSocket 超时
 
 **解决方式：**
-- MessageClient 内置自动重连机制
+- 启动阶段连接失败会自动重试（默认 5 次）；连接建立后断线**不会**自动重连，需重启进程
 - 使用 systemd/supervisor 守护进程
 
 ---

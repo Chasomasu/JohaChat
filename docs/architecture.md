@@ -6,7 +6,7 @@ Joha 采用**分层 + 事件驱动**的架构设计，从上到下分为：
 
 ```
 ┌─────────────────────────────────────────────┐
-│           消息平台层 (NapCatQQ)              │  ← OneBot 协议 / WebSocket
+│        消息平台层 (NapCat / SnowLuma)         │  ← OneBot 协议 / WebSocket
 ├─────────────────────────────────────────────┤
 │           适配层 (joha.adapter)              │  ← transport / protocol / core
 ├─────────────────────────────────────────────┤
@@ -67,7 +67,7 @@ tools_schema = tool_registry.list_tools()
 
 ### 2.1 适配层 (joha.adapter)
 
-负责与外部消息平台（NapCatQQ）建立和维护连接，内部按职责拆分为三层：
+负责与外部消息平台（NapCat / SnowLuma 等 OneBot 后端）建立和维护连接，内部按职责拆分为三层：
 
 | 子层 | 文件 | 职责 |
 |------|------|------|
@@ -91,7 +91,7 @@ tools_schema = tool_registry.list_tools()
 
 ### 2.2 引擎层 (joha.engine)、消息层 (joha.messaging)、命令层 (joha.commands)、运行时 (joha.runtime)
 
-参照 Masu 架构，原 `joha.core` 拆分如下：
+参照 Joha 架构，原 `joha.core` 拆分如下：
 
 **engine/** — 业务编排：
 
@@ -133,8 +133,8 @@ Joha 的核心亮点，负责判断机器人在什么场景下应该回复。
 |------|------|------|
 | 决策引擎 | `decision_engine.py` | 总分架构的"总"，编排各子模块，入口 `process()` |
 | 回复决策 | `reply_decision.py` | Logit 累加 + Sigmoid 归一化计算回复概率（含配置懒加载） |
-| 意图分类 | `intent_classifier.py` | 纯规则意图识别 |
-| 命令分析 | `decision_engine.py` 内 `CommandAnalyzer` | 自然语言命令解析（AI 驱动，内置于决策引擎） |
+| 意图分类 | `reply_decision.py` 内置规则 | 关键词/正则意图识别（chat / question 等），无独立文件 |
+| 命令解析 | `commands/commands.py` | 斜杠命令解析与路由（含自然语言别名） |
 | 群组状态 | `group_state.py` | 群活跃度追踪、消息频率统计、认可率 |
 | 冷却管理 | `cooldown.py` | 防刷屏，限制短时间连续回复（群级 + 用户级） |
 
@@ -146,9 +146,7 @@ Joha 的核心亮点，负责判断机器人在什么场景下应该回复。
 |------|------|------|
 | AI 客户端 | `clients.py` | OpenAI 协议兼容的 API 调用封装 |
 | Provider 管理 | `providers.py` | 多 Provider 注册、切换（按 role 区分） |
-| 聊天引擎 | `bot.py` | ChatEngine，支持工具调用和 Provider 自动切换 |
-| 回复生成器 | `generator.py` | 基于上下文的回复生成逻辑 |
-| 分类器 | `classifier.py` | 文本分类（意图、情感等） |
+| 回复生成器 | `generator.py` | 基于上下文的回复生成逻辑，手动切换 Provider |
 
 ### 2.5 管理层 (joha.managers)
 
@@ -210,7 +208,7 @@ NapCatQQ ──WebSocket──→ NapCatClient (传输层)
                     ↓
             MessageBuilder
                     ↓
-            Generator / ChatEngine
+            Generator
                     ↓
             BotAPI.send_group_message()
                     ↓
