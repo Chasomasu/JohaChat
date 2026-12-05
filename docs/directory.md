@@ -44,7 +44,8 @@ joha/
 ├── commands/                 # 命令系统
 ├── runtime/                  # 运行时支撑
 ├── tools/                    # 工具模块
-├── config/                   # 配置与日志
+├── memory/                   # 分层记忆（长期事实 / 工作注意力）
+├── config/                   # 配置加载代码（配置正文在项目根 config/）
 └── utils/                    # 通用工具函数
 ```
 
@@ -68,7 +69,6 @@ joha/adapter/
 ├── onebot_adapter.py         # OneBot 协议适配器（事件注册、连接生命周期）
 ├── backends.py               # 后端注册表（NapCat / SnowLuma）
 ├── adapter_config.py         # 适配器配置与日志初始化
-├── connection.yaml           # 各后端 WebSocket 连接配置
 ├── protocol/                 # 协议定义
 │   ├── __init__.py
 │   ├── events.py             # 事件数据类（GroupMessageEvent 等）
@@ -171,7 +171,7 @@ joha/managers/
 ├── admin.py                   # 管理员管理（列表、添加、删除）
 ```
 
-> 人设注册表为 `joha/config/persona_registry.json`；各人设正文 `<id>.json` 存放在 `joha/config/personas/`
+> 人设注册表为 `config/persona_registry.json`；各人设正文 `<id>.json` 存放在 `config/personas/<实例>/`
 
 ## joha/tools/ — 工具模块
 
@@ -202,17 +202,38 @@ joha/tools/
     └── core.py                # 工具生成与运行时查询逻辑
 ```
 
-## joha/config/ — 配置与日志
+## joha/memory/ — 分层记忆
+
+```
+joha/memory/
+├── __init__.py
+├── long_term.py               # 长期事实记忆（作用域隔离 / 关键词召回 / 显式记忆提取）
+└── working_memory.py          # 工作记忆（群聊窗口注意力 / 未接住提问）
+```
+
+## joha/config/ — 配置加载代码
 
 ```
 joha/config/
 ├── __init__.py
 ├── config_manager.py          # 配置管理器（热加载、Provider 管理）
-├── config.json                # AI Provider / LLM 配置
-├── admin_config.json          # 管理员配置
-├── reply_decision.json        # 决策引擎参数配置
+├── envfile.py                 # .env 加载器
 ├── logger.py                  # 日志系统（控制台 + 文件 + 终端输出）
-├── paths.py                   # 路径常量（storage、log、project root）
+├── paths.py                   # 路径常量（PROJECT_ROOT / RUNTIME_CONFIG_DIR / LOG_DIR 等）
+```
+
+## config/ — 运行时配置（不入库，模板见 config.example/）
+
+```
+config/
+├── config.json                # AI Provider / LLM 配置
+├── connection.yaml            # 各后端 WebSocket 连接配置（含凭据）
+├── admin_config.json          # 管理员配置
+├── private_chat.json          # 私聊白名单
+├── reply_decision.json        # 决策引擎参数配置
+├── tool_config.json           # 工具开关
+├── persona_registry.json      # 人设注册表
+└── personas/<实例>/<id>.json   # 人设正文（按账号隔离）
 ```
 
 ## joha/utils/ — 工具函数

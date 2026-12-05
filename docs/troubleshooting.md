@@ -22,7 +22,7 @@
 
 ```bash
 # 查看回复阈值
-cat joha/config/reply_decision.json | grep -A 5 thresholds
+cat config/reply_decision.json | grep -A 5 thresholds
 ```
 
 如果 `thresholds.group` 过高（如 > 0.75），机器人会非常沉默。尝试调低：
@@ -41,7 +41,7 @@ cat joha/config/reply_decision.json | grep -A 5 thresholds
 
 ```bash
 # 查看配置
-cat joha/config/config.json | grep -A 5 "active_provider"
+cat config/config.json | grep -A 5 "active_provider"
 
 # 测试 API 连接
 curl -H "Authorization: Bearer YOUR_API_KEY" \
@@ -59,16 +59,16 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 
 ```bash
 # 查看日志
-tail -f johadata/johalog/ai.log
+tail -f data/logs/joha.log
 
 # 查找连接状态
-grep -i "connect\|websocket\|error" johadata/johalog/ai.log
+grep -i "connect\|websocket\|error" data/logs/joha.log
 ```
 
 确认：
 - 所选后端（NapCat / SnowLuma）是否在运行
 - WebSocket 端口是否开放（NapCat 默认 3002，SnowLuma 默认 3001）
-- `joha/adapter/connection.yaml` 中 `adapter` 对应后端段的 `ws_url` 是否正确
+- `config/connection.yaml` 中 `adapter` 对应后端段的 `ws_url` 是否正确
 
 **步骤 5：检查冷却状态**
 
@@ -150,7 +150,7 @@ Joha 的命令必须以 `/` 开头，如 `/帮助`、`/模式`。也支持自然
 **步骤 3：查看日志**
 
 ```bash
-tail -f johadata/johalog/ai.log | grep -i "command\|命令"
+tail -f data/logs/joha.log | grep -i "command\|命令"
 ```
 
 ---
@@ -183,7 +183,7 @@ netstat -an | findstr 3002    # Windows
 | NapCatQQ 未启动 | 启动 NapCatQQ |
 | 端口不正确 | 检查所选后端（NapCat / SnowLuma）配置中的 WebSocket 端口 |
 | 防火墙阻止 | 放行对应端口或使用 127.0.0.1 |
-| YAML 解析错误 | 检查 `joha/adapter/connection.yaml` 格式 |
+| YAML 解析错误 | 检查 `config/connection.yaml` 格式 |
 | `access_token` 不匹配 | 留空或填写正确 Token |
 | `bot_uin` 配置错误 | 修改 `connection.yaml` 中 `adapter` 对应段的 `bot_uin`（启动时不会校验登录账号，需自行确保与机器人账号一致） |
 
@@ -246,15 +246,15 @@ asyncio.run(test_api())
 
 **排查：**
 
-1. 历史记录是否过多（检查 `johadata/history/` 下的文件数量和大小）
-2. 群对话记忆 / 长期记忆是否过大（`johadata/conversations/`、`johadata/memory/`）
+1. 历史记录是否过多（检查 `data/instances/main/legacy/history/` 下的文件数量和大小）
+2. 群对话记忆 / 长期记忆是否过大（`data/instances/main/conversations/`、`data/instances/main/memory/`）
 3. 系统资源是否充足（CPU、内存）
 
 **解决：**
 
 ```bash
 # 清理旧历史记录
-rm -rf johadata/history/old_*.json   # 谨慎操作
+rm -rf data/instances/main/legacy/history/old_*.json   # 谨慎操作
 ```
 
 ### 6.2 内存占用过高
@@ -283,7 +283,7 @@ print(f"内存占用: {process.memory_info().rss / 1024 / 1024:.2f} MB")
 如果 `config.json` 损坏，基于 `config.example.json` 重新创建：
 
 ```bash
-cp joha/config/config.example.json joha/config/config.json
+cp config.example/config.json config/config.json
 # 然后重新填写 API Key 和管理员信息
 ```
 
@@ -293,9 +293,9 @@ cp joha/config/config.example.json joha/config/config.json
 
 ```bash
 # 群组模式 / 冷却状态 / 用户画像
-rm johadata/group_modes.json
-rm johadata/cooldown.json
-rm johadata/user_profiles.json
+rm data/instances/main/config/group_modes.json
+rm data/instances/main/state/cooldown.json
+rm data/instances/main/config/user_profiles.json
 ```
 
 > 删除后对应功能会自动重新初始化，不会导致崩溃。
@@ -320,11 +320,11 @@ rm johadata/user_profiles.json
 
 ```bash
 # 最近 50 条错误
-grep "error\|ERROR" johadata/johalog/ai.log | tail -50
+grep "error\|ERROR" data/logs/joha.log | tail -50
 
 # 查看 API 调用延迟
-grep "AI\|API" johadata/johalog/ai.log | tail -20
+grep "AI\|API" data/logs/joha.log | tail -20
 
 # 查看命令执行历史
-grep "command\|命令" johadata/johalog/ai.log | tail -20
+grep "command\|命令" data/logs/joha.log | tail -20
 ```

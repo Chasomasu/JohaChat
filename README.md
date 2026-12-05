@@ -42,7 +42,7 @@
 
 ## 🚀 快速开始
 
-**环境要求**：Python >= 3.11，运行中的 OneBot 11 消息平台：[NapCatQQ](https://github.com/NapNeko/NapCatQQ)（默认 WebSocket 端口 3002）或 SnowLuma（默认端口 3001），通过 `joha/adapter/connection.yaml` 顶层 `adapter` 字段选择。
+**环境要求**：Python >= 3.11，运行中的 OneBot 11 消息平台：[NapCatQQ](https://github.com/NapNeko/NapCatQQ)（默认 WebSocket 端口 3002）或 SnowLuma（默认端口 3001），通过 `config/connection.yaml` 顶层 `adapter` 字段选择。
 
 ```bash
 # 1. 克隆项目并安装依赖
@@ -51,9 +51,9 @@ cd JohaChat
 pip install -r requirements.txt
 
 # 2. 复制主配置并填入 LLM API Key
-cp joha/config/config.example.json joha/config/config.json
+cp config.example/config.json config/config.json
 
-# 3. 编辑 joha/adapter/connection.yaml，填写 NapCat 连接参数
+# 3. 编辑 config/connection.yaml，填写 NapCat 连接参数
 #    napcat:
 #      ws_url: ws://127.0.0.1:3002
 #      bot_uin: "你的机器人QQ号"

@@ -2,7 +2,7 @@
 
 ## AI 提供商配置
 
-编辑 `joha/config/config.json`，至少配置一个 `chat-llm` 的 provider：
+编辑 `config/config.json`，至少配置一个 `chat-llm` 的 provider：
 
 ```json
 {
@@ -37,7 +37,7 @@ JOHA_DEEPSEEK_API_KEY=sk-xxxx
 
 ## OneBot 连接配置
 
-`joha/adapter/connection.yaml` 顶层 `adapter` 字段选择后端（`napcat` / `snowluma`），并读取对应分节：
+`config/connection.yaml` 顶层 `adapter` 字段选择后端（`napcat` / `snowluma`），并读取对应分节：
 
 ```yaml
 adapter: snowluma
@@ -142,26 +142,26 @@ data/
 
 ## 人设与群模式
 
-- 人设注册表：`joha/config/persona_registry.json`（人设元信息、群绑定、活跃人设）
-- 人设正文：`joha/config/personas/<id>.json`，支持两种结构：
+- 人设注册表：`config/persona_registry.json`（人设元信息、群绑定、活跃人设）
+- 人设正文：`config/personas/<实例>/<id>.json`，支持两种结构：
   - 分段式（推荐）：`{"id": ..., "display_name": ..., "opening": ..., "sections": [{"title": ..., "content": ...}], "closing": ...}`，读取时渲染为 `opening + 【标题】正文 + closing`
   - 整段式（兼容）：`{"id": ..., "display_name": ..., "prompt": ...}`
 - 群组模式：`data/config/group_modes.json`
 
 ## 决策引擎参数
 
-- 配置文件：`joha/config/reply_decision.json`
+- 配置文件：`config/reply_decision.json`
 - 包含：权重、阈值、意图规则、冷却参数
 
 ## 关键配置速览
 
 | 文件 | 用途 |
 |------|------|
-| `joha/config/config.json` | AI Provider / LLM 配置 |
-| `joha/adapter/connection.yaml` | OneBot 后端（NapCat / SnowLuma）WebSocket 地址、Token、自动启动 |
-| `joha/config/persona_registry.json` | 人设注册表（元信息 + 群绑定） |
-| `joha/config/private_chat.json` | 私聊白名单（`enabled` + `users`，改文件即时生效） |
-| `joha/config/personas/<id>.json` | 单个自定义人设正文 |
-| `joha/config/reply_decision.json` | 决策引擎参数 |
+| `config/config.json` | AI Provider / LLM 配置 |
+| `config/connection.yaml` | OneBot 后端（NapCat / SnowLuma）WebSocket 地址、Token、自动启动 |
+| `config/persona_registry.json` | 人设注册表（元信息 + 群绑定） |
+| `config/private_chat.json` | 私聊白名单（`enabled` + `users`，改文件即时生效） |
+| `config/personas/<实例>/<id>.json` | 单个自定义人设正文 |
+| `config/reply_decision.json` | 决策引擎参数 |
 | `data/config/group_modes.json` | 群组模式 |
 | `data/config/user_profiles.json` | 用户画像 |

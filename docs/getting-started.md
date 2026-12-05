@@ -15,7 +15,7 @@ pip install -r requirements.txt
 
 ### 1. AI 提供商
 
-编辑 `joha/config/config.json`，至少配置一个 `chat-llm` 的 provider：
+编辑 `config/config.json`，至少配置一个 `chat-llm` 的 provider：
 
 ```json
 {
@@ -41,7 +41,7 @@ pip install -r requirements.txt
 
 ### 2. OneBot 后端连接
 
-QQ 模式下，确保 `joha/adapter/connection.yaml` 中 WebSocket 地址正确：
+QQ 模式下，确保 `config/connection.yaml` 中 WebSocket 地址正确：
 
 ```yaml
 ws_uri: "ws://[::1]:3002"
@@ -52,7 +52,7 @@ ws_token: ""
 
 ### 3. 人设与群模式
 
-- 人设注册表：`joha/config/persona_registry.json`（正文在 `joha/config/personas/<id>.json`）
+- 人设注册表：`config/persona_registry.json`（正文在 `config/personas/<实例>/<id>.json`）
 - 群组模式：`data/config/group_modes.json`
 
 ## 启动

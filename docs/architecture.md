@@ -217,21 +217,22 @@ NapCatQQ ──WebSocket──→ NapCatClient (传输层)
 
 ---
 
-## 4. 存储结构（johadata/）
+## 4. 存储结构（data/）
 
-数据存储从 v1.2+ 改为 `johadata/` 目录（由 `joha.config.paths.STORAGE_ROOT` 集中定义），运行时自动创建：
+数据存储统一在 `data/` 目录（由 `joha.config.paths` 集中定义），运行时自动创建。多实例模式下业务数据按账号隔离到 `data/instances/<实例名>/`，`logs/system/output` 保持共享：
 
 ```
-johadata/
-├── group_states.json       # 群组状态持久化
-├── group_modes.json        # 群组模式配置
-├── user_profiles.json      # 用户画像数据
-├── cooldown.json           # 冷却状态
-├── history/                # 聊天历史记录（按用户分文件）
-├── conversations/          # 群对话记忆（按群分文件）
-├── memory/                 # 群长期记忆（按群分文件）
-├── styles/                 # 风格学习数据
-└── johalog/                # 运行日志文件
+data/
+├── logs/                   # 运行日志（共享）
+├── system/                 # 凭证（共享）
+├── output/                 # 工具产出（共享）
+└── instances/<实例名>/
+    ├── config/             # 群组模式、用户画像
+    ├── state/              # 群组状态、冷却状态
+    ├── users/              # 用户资产
+    ├── conversations/      # 群对话记忆
+    ├── memory/             # 群长期记忆（group_memory + long_term.json）
+    └── legacy/             # 旧版 history / styles 迁移来源
 ```
 
-人设数据不在 `johadata/` 下，而在 `joha/config/personas/`（personas.json + 各人设 .txt）。
+人设数据不在 `data/` 下，而在项目根 `config/personas/<实例>/<id>.json`（注册表 `config/persona_registry.json`）。运行时配置统一放根 `config/`，代码包只读。

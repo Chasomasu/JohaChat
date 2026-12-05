@@ -24,11 +24,11 @@ venv\Scripts\activate  # Windows
 pip install -r requirements.txt
 
 # 4. 复制配置文件
-cp joha/config/config.example.json joha/config/config.json
+cp config.example/config.json config/config.json
 
 # 5. 编辑配置文件
-#    joha/config/config.json      — 填入 API Key
-#    joha/adapter/connection.yaml — 填入 WebSocket 地址和 QQ 号
+#    config/config.json      — 填入 API Key
+#    config/connection.yaml — 填入 WebSocket 地址和 QQ 号
 
 # 6. 确保 NapCatQQ 已启动，然后运行
 python run.py
@@ -44,12 +44,16 @@ JohaChat/
 ├── requirements.txt                # Python 依赖
 ├── CHANGELOG.md                    # 更新日志
 │
-├── johadata/                        # 运行时数据（自动创建）
-│   ├── history/                    # 聊天历史
-│   ├── conversations/              # 群对话记忆
-│   ├── memory/                     # 群长期记忆
-│   ├── styles/                     # 风格学习
-│   └── johalog/                    # 运行日志
+├── config/                          # 运行时配置（不入库，模板见 config.example/）
+│   ├── config.json                 # AI Provider / LLM 配置
+│   ├── connection.yaml             # OneBot 后端连接配置（含凭据）
+│   └── personas/<实例>/<id>.json    # 人设正文
+├── config.example/                  # 配置模板（入库）
+├── data/                            # 运行时数据（自动创建）
+│   ├── logs/                       # 运行日志
+│   ├── system/                     # 凭证
+│   ├── output/                     # 工具产出
+│   └── instances/<实例>/           # 按账号隔离的业务数据
 │
 ├── joha/                           # 核心代码包
 │   ├── adapter/                    # OneBot 适配层（transport/protocol/core，支持 napcat/snowluma）
@@ -175,7 +179,7 @@ class WeatherTool:
 
 ### 5.1 连接配置
 
-`joha/adapter/connection.yaml`：
+`config/connection.yaml`：
 
 ```yaml
 # 选择 OneBot 后端：napcat / snowluma
@@ -205,7 +209,7 @@ RUN_CONNECT_CONFIG = {
 
 ### 5.2 机器人配置
 
-`joha/config/config.json`：
+`config/config.json`：
 
 ```json
 {
@@ -230,7 +234,7 @@ RUN_CONNECT_CONFIG = {
 
 ### 5.3 决策参数
 
-`joha/config/reply_decision.json`：回复概率计算参数，支持热重载。
+`config/reply_decision.json`：回复概率计算参数，支持热重载。
 
 ---
 
@@ -244,7 +248,7 @@ johalog_logger.info("详细日志")       # 仅文件
 ai_logger.info("AI 相关日志")         # AI 专用
 ```
 
-日志文件位于 `johadata/johalog/`，按日期分文件。
+日志文件位于 `data/logs/`，按日期分文件。
 
 ---
 
@@ -303,7 +307,7 @@ hot_reloader.start()
 hot_reloader.stop()
 ```
 
-也可以在 `joha/adapter/connection.yaml` 中开启：
+也可以在 `config/connection.yaml` 中开启：
 
 ```yaml
 settings:

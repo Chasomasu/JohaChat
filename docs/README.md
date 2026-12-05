@@ -76,7 +76,7 @@ Joha/
 
 双击 `start_all.bat` 直接启动 Joha（`python run.py`）。
 
-在此之前需先自行启动 OneBot 后端（NapCat / SnowLuma，由 `joha/adapter/connection.yaml` 顶层 `adapter` 字段决定），Joha 只负责连接已运行的实例，不会拉起后端。
+在此之前需先自行启动 OneBot 后端（NapCat / SnowLuma，由 `config/connection.yaml` 顶层 `adapter` 字段决定），Joha 只负责连接已运行的实例，不会拉起后端。
 
 ### 手动启动
 
@@ -85,6 +85,6 @@ python run.py
 ```
 
 
-> OneBot 后端（NapCat）WS 监听于 IPv6 回环 `[::1]:3002`，配置见 `joha/adapter/connection.yaml`。
+> OneBot 后端（NapCat）WS 监听于 IPv6 回环 `[::1]:3002`，配置见 `config/connection.yaml`。
 
 详见 [getting-started.md](getting-started.md)。

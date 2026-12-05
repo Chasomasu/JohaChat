@@ -7,7 +7,7 @@
 ## 权限判定
 
 - 注册装饰器参数 `admin_only=True`，派发前由 `CommandRegistry.dispatch` 校验
-- 判定实现：`is_admin(userid)` → `AdminManager.is_admin`，读取 `joha/config/admin_config.json`
+- 判定实现：`is_admin(userid)` → `AdminManager.is_admin`，读取 `config/admin_config.json`
 - 非管理员执行时，机器人回复「❌ 该命令仅管理员可用」，命令不执行
 - 当前管理员：`2654278608`、`2476333858`
 

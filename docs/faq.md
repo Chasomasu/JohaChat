@@ -3,7 +3,7 @@
 ### QQ 模式连接失败
 
 1. 确认 OneBot 后端（NapCat / SnowLuma）已启动并完成登录
-2. 检查 `joha/adapter/connection.yaml` 中的 `ws_uri` 是否正确
+2. 检查 `config/connection.yaml` 中的 `ws_uri` 是否正确
 3. 确认防火墙未阻断端口
 
 ### 工具执行报错
@@ -19,7 +19,7 @@
 
 ### AI 回复质量不佳
 
-1. 检查 `joha/config/config.json` 中的 Provider 配置
+1. 检查 `config/config.json` 中的 Provider 配置
 2. 调整 `reply_decision.json` 中的概率阈值
 
 ### 如何切换人设？

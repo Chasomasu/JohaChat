@@ -102,7 +102,14 @@
 | `group_conversation.py` | `GroupConversationManager`：群对话活跃度、话题追踪 |
 | `group_memory.py` | `GroupMemory`：群长期记忆、摘要生成 |
 | `admin.py` | `AdminManager`：管理员列表管理 |
-| `joha/config/persona_registry.json` | 人设注册表（元信息、群绑定、活跃人设）；正文在 `joha/config/personas/<id>.json` |
+| `config/persona_registry.json` | 人设注册表（元信息、群绑定、活跃人设）；正文在 `config/personas/<实例>/<id>.json` |
+
+## joha/memory/ — 分层记忆
+
+| 文件 | 说明 |
+|------|------|
+| `long_term.py` | `LongTermMemory`：长期事实记忆，按 user/group/global 作用域隔离，关键词召回 + 时间衰减 + 相似去重；`extract_explicit_memory()` 从「记住 / 我叫 / 我喜欢 / 别忘了」自动提取；`build_block()` 注入 system prompt |
+| `working_memory.py` | `WorkingMemory`：群聊窗口注意力（最近谁发言、自己说了几条、未接住的提问），`build_block()` 注入 system prompt |
 
 ## joha/tools/ — 工具模块
 
@@ -127,11 +134,13 @@
 | 文件 | 说明 |
 |------|------|
 | `config_manager.py` | `ConfigManager`：JSON 配置热加载、Provider 注册/切换/列表 |
-| `config.json` | 主配置文件：AI Provider、LLM 参数、消息队列、工具开关 |
-| `admin_config.json` | 管理员配置：初始管理员列表 |
-| `reply_decision.json` | 决策引擎参数：权重、阈值、意图规则、冷却参数 |
+| `envfile.py` | `.env` 加载器（零依赖，系统环境变量优先） |
 | `logger.py` | 日志系统：tprint、decision_logger、johalog_logger |
-| `paths.py` | 路径常量：`STORAGE_DIR`、`LOG_DIR`、`PROJECT_ROOT` |
+| `paths.py` | 路径常量：`PROJECT_ROOT`、`RUNTIME_CONFIG_DIR`、`LOG_DIR`、各运行时配置文件路径 |
+
+运行时配置（`config.json`、`connection.yaml`、`admin_config.json`、`reply_decision.json`、
+`private_chat.json`、人设注册表 `persona_registry.json` 及 `personas/` 正文）统一放在项目根目录 `config/`，
+不在代码包内；仓库只提供 `config.example/` 模板，详见 [directory.md](directory.md)。
 
 ## joha/utils/ — 工具函数
 

@@ -44,9 +44,9 @@ pip install -r requirements.txt
 
 ```bash
 # 主配置（复制示例文件）
-cp joha/config/config.example.json joha/config/config.json
+cp config.example/config.json config/config.json
 
-# joha/adapter/connection.yaml 已存在，直接编辑即可
+# config/connection.yaml 已存在，直接编辑即可
 ```
 
 ### 3.2 编辑 connection.yaml
@@ -189,10 +189,10 @@ sudo systemctl status joha
 
 ```bash
 # Linux/macOS  
-tail -f johadata/johalog/ai.log
+tail -f data/logs/joha.log
 
 # Windows PowerShell
-Get-Content johadata/johalog/ai.log -Wait
+Get-Content data/logs/joha.log -Wait
 ```
 
 ### 6.2 在群内监控
@@ -220,14 +220,14 @@ from joha.adapter import MessageClient
 
 | 路径 | 内容 | 重要程度 |
 |------|------|----------|
-| `johadata/styles/` | 风格学习数据 | 高 |
-| `joha/config/personas/` | 人设数据 | 高 |
-| `johadata/history/` | 聊天历史 | 中 |
-| `johadata/conversations/` | 群对话记忆 | 中 |
-| `johadata/memory/` | 群长期记忆 | 中 |
-| `johadata/user_profiles.json` | 用户画像 | 中 |
-| `johadata/group_modes.json` | 群组模式 | 低 |
-| `joha/config/config.json` | 配置文件 | 高 |
+| `data/instances/main/legacy/styles/` | 风格学习数据 | 高 |
+| `config/personas/<实例>/` | 人设数据 | 高 |
+| `data/instances/main/legacy/history/` | 聊天历史 | 中 |
+| `data/instances/main/conversations/` | 群对话记忆 | 中 |
+| `data/instances/main/memory/` | 群长期记忆 | 中 |
+| `data/instances/main/config/user_profiles.json` | 用户画像 | 中 |
+| `data/instances/main/config/group_modes.json` | 群组模式 | 低 |
+| `config/config.json` | 配置文件 | 高 |
 
 ### 7.2 备份脚本（Linux）
 
@@ -238,13 +238,9 @@ from joha.adapter import MessageClient
 BACKUP_DIR="./backups/$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$BACKUP_DIR"
 
-cp -r johadata/styles "$BACKUP_DIR/"
-cp -r joha/config/personas "$BACKUP_DIR/"
-cp -r johadata/history "$BACKUP_DIR/"
-cp -r johadata/conversations "$BACKUP_DIR/"
-cp -r johadata/memory "$BACKUP_DIR/"
-cp joha/config/config.json "$BACKUP_DIR/"
-cp johadata/user_profiles.json "$BACKUP_DIR/"
+cp -r data "$BACKUP_DIR/data"
+cp -r config "$BACKUP_DIR/config"
+cp data/instances/main/config/user_profiles.json "$BACKUP_DIR/"
 
 echo "备份完成: $BACKUP_DIR"
 ```
@@ -288,18 +284,18 @@ sudo systemctl start joha
 升级后，检查示例配置文件中是否有新增字段，手动合并到你的 `config.json` 中：
 
 ```bash
-diff joha/config/config.example.json joha/config/config.json
+diff config.example/config.json config/config.json
 ```
 
 ---
 
 ## 9. 安全建议
 
-1. **不要提交密钥**: 确保 `config.json` 在 `.gitignore` 中；`connection.yaml` 被仓库跟踪，其中的 `access_token` 等敏感字段请保持为空或占位值
-2. **配置均来自文件**: 当前不支持通过环境变量或 `.env` 覆盖配置（历史版本已移除），敏感信息只能写在配置文件中，请控制文件读取权限
+1. **不要提交密钥**: 整个 `config/` 已在 `.gitignore` 中，仓库只保留 `config.example/` 模板；`connection.yaml` 的 `ws_token` 等凭据只写本地
+2. **密钥走环境变量**: LLM API Key 用 `.env` 中的 `JOHA_*_API_KEY` 提供，配置文件里保留 `${JOHA_*_API_KEY}` 占位符
 3. **限制管理员**: 管理员 QQ 号应控制在最小范围
-4. **定期更换密钥**: LLM API Key 定期更换
-5. **日志清理**: 定期清理 `johadata/johalog/` 中的旧日志文件
+4. **定期更换密钥**: LLM API Key 与 OneBot token 定期更换
+5. **日志清理**: 定期清理 `data/logs/` 中的旧日志文件
 
 ---
 

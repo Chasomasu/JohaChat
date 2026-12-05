@@ -230,7 +230,7 @@ result = engine.process(
 
 路径: `joha.decision.reply_decision.reply_cfg`
 
-决策配置单例（内联在 `reply_decision.py`，懒加载自 `joha/config/reply_decision.json`）。
+决策配置单例（内联在 `reply_decision.py`，懒加载自 `config/reply_decision.json`）。
 
 ```python
 from joha.decision.reply_decision import reply_cfg
