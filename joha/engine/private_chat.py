@@ -13,10 +13,9 @@ from typing import Any
 
 from joha.ai.bot import get_ai_bot
 from joha.config.logger import tprint
+from joha.config.paths import PRIVATE_CHAT_FILE
 
-WHITELIST_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(__file__)), "config", "private_chat.json"
-)
+WHITELIST_FILE = PRIVATE_CHAT_FILE
 RESET_COMMANDS = {"/重置", "/清除", "/新会话", "/reset"}
 
 

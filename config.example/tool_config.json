@@ -1,0 +1,25 @@
+{
+  "enabled": true,
+  "tool_choice": "auto",
+  "disabled_categories": [],
+  "enabled_tools": [
+    "wordcloud",
+    "group_summary",
+    "search",
+    "webpage",
+    "screenshot",
+    "runtime_info",
+    "list_tools",
+    "tool_info",
+    "workspace_write",
+    "mail",
+    "qoder",
+    "send_file",
+    "token_stats"
+  ],
+  "gateway_usage": {
+    "dir": "D:/asato/rqhapiV3/gateway-usage",
+    "key_name": "nbbb",
+    "route": "masu"
+  }
+}

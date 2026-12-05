@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 from joha.config.logger import tprint
+from joha.config.paths import ADMIN_CONFIG_FILE
 from joha.utils.fileio import atomic_write_json
 
 
@@ -27,8 +28,8 @@ class AdminManager:
         if self._initialized:
             return
         self._initialized = True
-        # 使用独立的 admin_config.json 文件
-        self.config_path = Path(__file__).parent.parent / "config" / "admin_config.json"
+        # 使用独立的 admin_config.json 文件（根 config/ 目录）
+        self.config_path = Path(ADMIN_CONFIG_FILE)
         self._config_lock = threading.RLock()
         self._ensure_config_file()
         self._sync_admins()

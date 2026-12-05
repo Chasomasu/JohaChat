@@ -1,7 +1,7 @@
 """
 人设管理器 - 多人设版本
 支持切换、管理多个人设，含群组绑定与持久化
-人设正文以 JSON 存储：joha/config/personas/<id>.json
+人设正文以 JSON 存储：config/personas/<实例>/<id>.json
 """
 import json
 import logging
@@ -10,16 +10,16 @@ import shutil
 from datetime import datetime
 from typing import Any
 
-from joha.config.paths import RENSHE_FILE_LEGACY
+from joha.config.paths import (
+    PERSONA_REGISTRY_FILE,
+    PERSONAS_DIR,
+    RENSHE_FILE_LEGACY,
+)
 from joha.utils.cache import LRUCache
 from joha.utils.fileio import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
-# 新版人设目录：joha/config/personas/（只放人设正文 <id>.json）
-PERSONAS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config", "personas"))
-# 人设注册表：joha/config/persona_registry.json（与正文分离，含群绑定与活跃人设）
-REGISTRY_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config", "persona_registry.json"))
 # 旧版人设目录：joha/managers/（用于迁移）
 LEGACY_PERSONAS_DIR = os.path.dirname(__file__)
 LEGACY_REGISTRY_FILE = os.path.join(LEGACY_PERSONAS_DIR, "personas.json")
@@ -213,8 +213,10 @@ class PersonaTraits:
 class PersonaManager:
     """多人设管理器"""
 
-    def __init__(self, registry_file: str = REGISTRY_FILE):
-        self.registry_file = registry_file
+    def __init__(self, registry_file: str | None = None,
+                 personas_dir: str | None = None):
+        self.registry_file = registry_file or PERSONA_REGISTRY_FILE
+        self.personas_dir = personas_dir or PERSONAS_DIR
         self._cache: LRUCache = LRUCache(capacity=20)
         self._personas: dict[str, dict] = {}
         self._bindings: dict[str, str] = {}                 # 全局绑定（兼容旧写法）
@@ -234,14 +236,14 @@ class PersonaManager:
         self._load_registry()
 
     def _migrate_legacy(self) -> None:
-        """将旧版 joha/managers/ 下的人设文件迁移到新位置
+        """将旧版 joha/managers/ 下的人设文件迁移到当前实例目录
 
-        注册表迁到 config/persona_registry.json，正文迁到 config/personas/。
+        注册表迁到 <实例配置目录>/persona_registry.json，正文迁到 personas/。
         """
         if os.path.exists(self.registry_file) or not os.path.exists(LEGACY_REGISTRY_FILE):
             return
         try:
-            os.makedirs(PERSONAS_DIR, exist_ok=True)
+            os.makedirs(self.personas_dir, exist_ok=True)
             for filename in os.listdir(LEGACY_PERSONAS_DIR):
                 if not filename.endswith((".txt", ".json")):
                     continue
@@ -249,17 +251,17 @@ class PersonaManager:
                 if filename == "personas.json":
                     dst = self.registry_file
                 else:
-                    dst = os.path.join(PERSONAS_DIR, filename)
+                    dst = os.path.join(self.personas_dir, filename)
                 if os.path.isfile(src) and not os.path.exists(dst):
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.move(src, dst)
-            logger.info(f"已迁移旧版人设文件到: {PERSONAS_DIR}")
+            logger.info(f"已迁移旧版人设文件到: {self.personas_dir}")
         except Exception as e:
             logger.error(f"迁移旧版人设文件失败: {e}")
 
     def _registry_path(self) -> str:
         os.makedirs(os.path.dirname(self.registry_file), exist_ok=True)
-        os.makedirs(PERSONAS_DIR, exist_ok=True)
+        os.makedirs(self.personas_dir, exist_ok=True)
         return self.registry_file
 
     def _load_registry(self) -> None:
@@ -319,11 +321,17 @@ class PersonaManager:
             }
             self._save_registry()
 
+    def _persona_subdir(self) -> str:
+        """当前实例的人设正文目录：personas/<实例>/；未设实例时退回 personas/ 根。"""
+        if self._current_instance:
+            return os.path.join(self.personas_dir, self._current_instance)
+        return self.personas_dir
+
     def _persona_json_path(self, persona_id: str) -> str:
-        return os.path.join(PERSONAS_DIR, f"{persona_id}.json")
+        return os.path.join(self._persona_subdir(), f"{persona_id}.json")
 
     def _load_persona_file(self, persona_id: str) -> str:
-        """读取人设正文：personas/<id>.json 优先，兼容旧版 .txt 与 data/renshe.txt"""
+        """读取人设正文：personas/<实例>/<id>.json 优先，兼容旧版 .txt 与 data/renshe.txt"""
         path = self._persona_json_path(persona_id)
         if os.path.exists(path):
             try:
@@ -339,7 +347,7 @@ class PersonaManager:
                     return prompt.strip()
             except Exception as e:
                 logger.error(f"加载人设文件失败 {path}: {e}")
-        for directory in (PERSONAS_DIR, LEGACY_PERSONAS_DIR):
+        for directory in (self._persona_subdir(), self.personas_dir, LEGACY_PERSONAS_DIR):
             legacy = os.path.join(directory, f"{persona_id}.txt")
             if os.path.exists(legacy):
                 with open(legacy, encoding="utf-8") as f:

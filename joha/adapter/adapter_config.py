@@ -14,6 +14,7 @@ from typing import Any, Final, TypeAlias
 import yaml
 
 from joha.adapter.backends import DEFAULT_BACKEND, get_backend
+from joha.config.paths import CONNECTION_FILE
 
 # ---- 类型别名 ----
 YamlConfig: TypeAlias = dict[str, Any]
@@ -26,14 +27,14 @@ class ConfigManager:
         """初始化配置管理器
 
         Args:
-            config_path: 配置文件路径，默认指向同目录下的 connection.yaml
+            config_path: 配置文件路径，默认指向项目根目录下的 config/connection.yaml
         """
         if config_path is None:
-            config_path = os.path.join(os.path.dirname(__file__), "connection.yaml")
+            config_path = CONNECTION_FILE
         _raw: Path = Path(config_path)
         if not _raw.is_absolute():
             # 相对路径解析到项目根目录
-            _raw = Path(__file__).parent.parent / _raw
+            _raw = Path(__file__).parent.parent.parent / _raw
         self.config_path: Path = _raw
         self.config: YamlConfig = {}
         self._load_config()

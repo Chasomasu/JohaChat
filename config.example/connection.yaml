@@ -1,10 +1,8 @@
-# 连接配置模板 —— 复制为 connection.yaml 并填入本地真实值
-# 真实 connection.yaml 已被 .gitignore 忽略，切勿提交凭据
 adapter: snowluma
 bt_uin: '你的QQ号'
 napcat:
   ws_uri: ws://localhost:3002
-  ws_token: 你的napcat_token
+  ws_token: 你的token
   ws_listen_ip: localhost
   webui_uri: http://localhost:6098
   webui_token: 你的webui_token
@@ -22,17 +20,17 @@ snowluma:
     main:
       label: 主号
       ws_uri: ws://localhost:3001
-      ws_token: 你的主号_token
+      ws_token: 你的token
       bt_uin: '你的QQ号'
       persona: joha
     ruqiehou:
       label: 汝且候
       ws_uri: ws://localhost:3002
-      ws_token: 你的账号_token
+      ws_token: 你的token
       bt_uin: '你的QQ号'
       persona: rqh
   ws_uri: ws://localhost:3001
-  ws_token: 你的主号_token
+  ws_token: 你的token
   webui_uri: http://localhost:5099
   enable_webui: true
   auto_start: false

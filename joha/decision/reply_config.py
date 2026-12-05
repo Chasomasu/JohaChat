@@ -7,11 +7,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-REPLY_DECISION_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(__file__)),
-    "config",
-    "reply_decision.json"
-)
+from joha.config.paths import REPLY_DECISION_FILE
 
 
 _CACHE_MTIME: float = -1.0

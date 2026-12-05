@@ -33,6 +33,9 @@ def _resolve_project_root() -> str:
 # 项目根目录
 PROJECT_ROOT = _resolve_project_root()
 
+# 运行时配置目录（独立于 joha 包，便于部署时外挂/覆盖）
+RUNTIME_CONFIG_DIR = os.path.join(PROJECT_ROOT, "config")
+
 # 尽早加载项目根目录的 .env（系统环境变量优先，不覆盖已有值）
 from joha.config.envfile import load_env_file  # noqa: E402
 
@@ -85,9 +88,7 @@ def _resolve_instance_name() -> str:
     if env:
         return env
 
-    yaml_path = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "adapter", "connection.yaml")
-    )
+    yaml_path = os.path.join(RUNTIME_CONFIG_DIR, "connection.yaml")
     if not os.path.exists(yaml_path):
         return ""
 
@@ -139,12 +140,23 @@ WORKSPACE_DIR = os.path.join(OUTPUT_DIR, "abc")
 HISTORY_DIR = os.path.join(LEGACY_DIR, "history")
 STYLES_DIR = os.path.join(LEGACY_DIR, "styles")
 
+# ---- 运行时配置文件（根 config/，跨实例共享）----
+MAIN_CONFIG_FILE = os.path.join(RUNTIME_CONFIG_DIR, "config.json")
+TOOL_CONFIG_FILE = os.path.join(RUNTIME_CONFIG_DIR, "tool_config.json")
+ADMIN_CONFIG_FILE = os.path.join(RUNTIME_CONFIG_DIR, "admin_config.json")
+PRIVATE_CHAT_FILE = os.path.join(RUNTIME_CONFIG_DIR, "private_chat.json")
+REPLY_DECISION_FILE = os.path.join(RUNTIME_CONFIG_DIR, "reply_decision.json")
+CONNECTION_FILE = os.path.join(RUNTIME_CONFIG_DIR, "connection.yaml")
+
 # 必需数据文件
 QODER_AUTH_FILE = os.path.join(SYSTEM_DIR, "qoder", "auth.json")
 
 # 配置数据文件
 GROUP_MODES_FILE = os.path.join(CONFIG_DIR, "group_modes.json")
 USER_PROFILES_FILE = os.path.join(CONFIG_DIR, "user_profiles.json")
+# 人设注册表与正文（根 config/；正文按实例放在 personas/<实例>/ 子目录）
+PERSONA_REGISTRY_FILE = os.path.join(RUNTIME_CONFIG_DIR, "persona_registry.json")
+PERSONAS_DIR = os.path.join(RUNTIME_CONFIG_DIR, "personas")
 
 # 运行时状态文件
 GROUP_STATES_FILE = os.path.join(STATE_DIR, "group_states.json")

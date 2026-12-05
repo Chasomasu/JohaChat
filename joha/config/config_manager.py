@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from joha.config.logger import tprint
+from joha.config.paths import RUNTIME_CONFIG_DIR
 from joha.utils.fileio import atomic_write_json
 
 # 环境变量引用：${VAR} 或 ${VAR:-默认值}
@@ -45,7 +46,7 @@ class ConfigManager:
     """配置管理器（线程安全）"""
 
     def __init__(self, config_path: str = None):
-        self.config_path = Path(config_path) if config_path else Path(__file__).parent / "config.json"
+        self.config_path = Path(config_path) if config_path else Path(RUNTIME_CONFIG_DIR) / "config.json"
         self._config: dict[str, Any] = {}
         self._config_lock = threading.RLock()
         self._last_mtime: float = 0  # 文件最后修改时间缓存
@@ -339,7 +340,5 @@ class ConfigManager:
 
 
 # 全局配置实例
-# 确保 .env 在实例化前已加载（paths 模块导入时触发 load_env_file）
-import joha.config.paths  # noqa: E402, F401
-
+# paths 模块导入时已完成 .env 加载，此处直接实例化
 config = ConfigManager()
