@@ -4,6 +4,7 @@
 """
 import asyncio
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -14,6 +15,7 @@ from joha.adapter.backends import DEFAULT_BACKEND, get_backend
 from joha.config.config_manager import config
 from joha.config.paths import (
     CONFIG_DIR,
+    CONNECTION_FILE,
     CONVERSATIONS_DIR,
     DATA_ROOT,
     LOG_DIR,
@@ -87,7 +89,7 @@ def run_startup_check(strict: bool = False) -> list[dict[str, str]]:
     """执行启动自检。strict=True 时关键错误会抛出 SystemExit。"""
     results: list[dict[str, str]] = []
 
-    connection_yaml = Path(PROJECT_ROOT) / "joha" / "adapter" / "connection.yaml"
+    connection_yaml = Path(CONNECTION_FILE)
     if connection_yaml.exists():
         results.append(_ok(f"连接配置存在: {connection_yaml}"))
         try:
@@ -131,6 +133,8 @@ def run_startup_check(strict: bool = False) -> list[dict[str, str]]:
 
     if not backend.auto_start_capable:
         results.append(_warn(f"{backend.display_name} 不支持自动启动，需手动启动后端"))
+    elif not sys.platform.startswith("win"):
+        results.append(_warn(f"{backend.display_name} 在当前平台不做诱导启动，需手动启动后端后连接"))
     else:
         auto_start = bool(section_cfg.get("auto_start", False))
         napcat_dir = Path(PROJECT_ROOT) / str(section_cfg.get("napcat_dir", "napcat"))

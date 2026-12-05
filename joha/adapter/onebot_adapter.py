@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TypeAlias
@@ -103,6 +104,14 @@ def ensure_backend_ready() -> None:
         terminal.error(
             f"未检测到 {backend.display_name} 服务 ({host}:{port})，"
             f"请先手动启动 {backend.display_name}"
+        )
+        raise SystemExit(1)
+
+    # 非 Windows 平台不做诱导启动：后端由外部（systemd/容器/手动）管理，这里只连接
+    if not sys.platform.startswith("win"):
+        terminal.error(
+            f"未检测到 {backend.display_name} 服务 ({host}:{port})，"
+            f"请先手动启动 {backend.display_name} 后再运行 Joha"
         )
         raise SystemExit(1)
 

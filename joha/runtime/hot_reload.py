@@ -115,6 +115,10 @@ class JohaFileHandler(FileSystemEventHandler):
 
     def _should_ignore_reload(self, file_path: str) -> bool:
         rel_path = self._get_relative_path(file_path)
+        normalized = rel_path.replace("\\", "/")
+        # 人设已迁入实例目录（config/ 下），仍需支持编辑后热重载
+        if "/config/personas/" in normalized or normalized.endswith("/config/persona_registry.json"):
+            return False
         return any(rel_path == prefix or rel_path.startswith(prefix) for prefix in HOT_RELOAD_IGNORE_PREFIXES)
 
     def _should_skip_reload(self, file_path: str) -> bool:
