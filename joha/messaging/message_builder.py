@@ -11,11 +11,14 @@ from joha.runtime.runtime_info import build_self_model_prompt
 class MessageBuilder:
 
     def __init__(self, style_learner=None, group_conversation=None,
-                 persona_manager=None, group_memory=None):
+                 persona_manager=None, group_memory=None, working_memory=None,
+                 long_term_memory=None):
         self._style_learner = style_learner
         self._group_conversation = group_conversation
         self._persona_manager = persona_manager
         self._group_memory = group_memory
+        self._working_memory = working_memory
+        self._long_term_memory = long_term_memory
 
     def build(
         self,
@@ -72,6 +75,26 @@ class MessageBuilder:
             memory_block = gm.get_memory_block(str(group_id))
             if memory_block:
                 system_prompt += "\n\n" + memory_block
+
+            # 长期记忆：按当前消息召回相关的用户偏好 / 群约定
+            lm = self._long_term_memory
+            if lm is None:
+                from joha.memory.long_term import long_term_memory as lm
+            recall_block = lm.build_block(
+                message, group_id=str(group_id), user_id=user_id,
+            )
+            if recall_block:
+                system_prompt += "\n\n" + recall_block
+
+            # 工作记忆：本轮谁说了什么、自己说了几条、哪些提问还没接住
+            wm = self._working_memory
+            if wm is None:
+                from joha.memory.working_memory import working_memory as wm
+            working_block = wm.build_block(
+                str(group_id), user_id, persona=persona.get("name"),
+            )
+            if working_block:
+                system_prompt += "\n\n" + working_block
 
         context_messages = [{"role": "system", "content": system_prompt}]
 

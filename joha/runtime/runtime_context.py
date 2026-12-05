@@ -51,23 +51,27 @@ def create_app_context() -> AppContext:
     """
     from joha.ai.generator import generator
     from joha.config.config_manager import config
-    from joha.messaging.message_builder import MessageBuilder
-    from joha.runtime.tool_registry import get_tool_registry
-    from joha.messaging.vision_service import vision_service
     from joha.decision import cooldown_manager, get_decision_pipeline
     from joha.decision.group_state import group_state_manager
     from joha.managers.group_conversation import group_conversation
-    from joha.managers.group_mode import group_mode_config
     from joha.managers.group_memory import group_memory_manager
+    from joha.managers.group_mode import group_mode_config
     from joha.managers.history_manager import history_manager
     from joha.managers.persona_manager import persona_manager
     from joha.managers.style_learner import style_learner
     from joha.managers.user_profile import user_profile_manager
+    from joha.memory.long_term import long_term_memory
+    from joha.memory.working_memory import working_memory
+    from joha.messaging.message_builder import MessageBuilder
+    from joha.messaging.vision_service import vision_service
+    from joha.runtime.tool_registry import get_tool_registry
     injected_builder = MessageBuilder(
         style_learner=style_learner,
         group_conversation=group_conversation,
         persona_manager=persona_manager,
         group_memory=group_memory_manager,
+        working_memory=working_memory,
+        long_term_memory=long_term_memory,
     )
 
     registry = get_tool_registry()

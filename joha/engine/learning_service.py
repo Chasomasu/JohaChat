@@ -7,6 +7,7 @@ from joha.managers.group_conversation import group_conversation
 from joha.managers.history_manager import history_manager
 from joha.managers.style_learner import style_learner
 from joha.managers.user_profile import user_profile_manager
+from joha.memory.long_term import extract_explicit_memory, long_term_memory
 from joha.runtime.runtime_context import register_learning_service
 
 
@@ -20,6 +21,8 @@ class LearningService:
 
             if group_id:
                 group_conversation.add_user_message(str(group_id), userid, message)
+
+            self._remember_explicit(userid, message, group_id)
 
             style_learner.learn_from_message(userid, message)
 
@@ -40,6 +43,29 @@ class LearningService:
         except Exception as e:
             johalog_logger.error(f"学习失败：{e}", exc_info=True)
             return False
+
+    @staticmethod
+    def _remember_explicit(userid: str, message: str, group_id: str | None) -> None:
+        """识别“记住/我叫/喜欢”等明确表达，写入长期记忆。"""
+        try:
+            extracted = extract_explicit_memory(message)
+            if not extracted:
+                return
+            scope = extracted["scope"]
+            if scope == "group" and not group_id:
+                scope = "user"
+            scope_id = str(group_id) if scope == "group" and group_id else str(userid)
+            long_term_memory.remember(
+                extracted["content"],
+                scope=scope,
+                scope_id=scope_id,
+                kind=extracted["kind"],
+                user_id=userid,
+                group_id=group_id,
+                source="explicit",
+            )
+        except Exception as e:
+            johalog_logger.debug(f"[长期记忆] 写入失败: {e}")
 
     @staticmethod
     def _analyze_sentiment(text: str) -> float:

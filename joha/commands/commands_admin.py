@@ -210,17 +210,34 @@ async def cmd_global_unrestricted(**kwargs):
 @_registry.register("/记忆", admin_only=True, description="查看/管理本群长期记忆", category="admin")
 async def cmd_group_memory(group_id: int, args: list, **kwargs):
     from joha.managers.group_memory import group_memory_manager
+    from joha.memory.long_term import long_term_memory
     gm = group_memory_manager._get_instance(str(group_id))
     data = gm.get()
+    userid = str(kwargs.get("userid") or "")
 
     sub = args[1] if len(args) >= 2 else ""
     if sub == "清除":
         group_memory_manager.reset(str(group_id))
-        return "🧹 本群长期记忆已清除"
+        removed = long_term_memory.clear_group(str(group_id))
+        tail = f"，另删除 {removed} 条长期条目" if removed else ""
+        return f"🧹 本群长期记忆已清除{tail}"
+    if sub == "记住" and len(args) >= 3:
+        content = " ".join(args[2:])
+        item = long_term_memory.remember(
+            content, scope="user", scope_id=userid, kind="fact",
+            user_id=userid, group_id=group_id, source="manual",
+        )
+        return "已记住" if item else "内容为空，未写入"
     if sub == "删除" and len(args) >= 3:
         fact = " ".join(args[2:])
         ok = group_memory_manager.remove_fact(str(group_id), fact)
-        return "已删除该事实" if ok else "未找到该事实"
+        removed = long_term_memory.forget(
+            fact, group_id=str(group_id), user_id=userid,
+        )
+        if ok or removed:
+            tail = f"，长期条目 {removed} 条" if removed else ""
+            return f"已删除该事实{tail}"
+        return "未找到该事实"
 
     parts = ["=== 本群长期记忆 ==="]
     if data.get("topics"):
@@ -230,9 +247,16 @@ async def cmd_group_memory(group_id: int, args: list, **kwargs):
         parts.append("长期事实：\n" + "\n".join(f"- {f}" for f in facts))
     if data.get("summary"):
         parts.append(f"摘要：{data['summary'][:300]}")
-    if not data.get("topics") and not facts and not data.get("summary"):
+    entries = long_term_memory.list_items(
+        group_id=str(group_id), user_id=userid, limit=10,
+    )
+    if entries:
+        parts.append("长期条目：\n" + "\n".join(
+            f"- {entry.get('content', '')}" for entry in entries
+        ))
+    if not data.get("topics") and not facts and not data.get("summary") and not entries:
         parts.append("（暂无记忆，随群聊自动积累）")
-    parts.append("\n子命令：/记忆 清除 | /记忆 删除 <事实>")
+    parts.append("\n子命令：/记忆 记住 <内容> | /记忆 删除 <事实> | /记忆 清除")
     return "\n".join(parts)
 
 
